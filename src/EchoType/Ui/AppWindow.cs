@@ -460,7 +460,7 @@ internal sealed class AppWindow : Form {
         AddSection(commands, Loc.T("Text shortcuts"));
         var textCard = AddCard(commands);
         _textShortcutsToggle = AddToggle(textCard, Loc.T("Expand text shortcuts"),
-            Loc.T("Type a shortcut such as وع, press Space, and it becomes its text — in any app."),
+            Loc.T("Type a shortcut such as وع, press Space, and it becomes its saved text and images — in any app."),
             toggle => _host.SetTextShortcutsEnabled(toggle.Checked));
         var textButton = MakeButton(Loc.T("Edit…"), HudButton.Kind.Ghost);
         textButton.Click += (_, _) => _host.EditTextShortcuts();

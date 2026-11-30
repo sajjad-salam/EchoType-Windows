@@ -439,6 +439,8 @@ internal static partial class Loc {
         ["Expand text shortcuts"] = "تفعيل الاختصارات النصية",
         ["Type a shortcut such as وع, press Space, and it becomes its text — in any app."] =
             "اكتب اختصارًا مثل وع واضغط مسافة، فيتحوّل إلى نصه — في أي تطبيق.",
+        ["Type a shortcut such as وع, press Space, and it becomes its saved text and images — in any app."] =
+            "اكتب اختصارًا مثل وع واضغط مسافة، فيتحوّل إلى النصوص والصور المحفوظة — في أي تطبيق.",
         ["{0} shortcuts"] = "{0} اختصار",
         ["Text shortcuts saved ({0})."] = "تم حفظ الاختصارات النصية ({0}).",
         ["Type a shortcut in any app and press Space to replace it with its text"] =
@@ -446,6 +448,35 @@ internal static partial class Loc {
         ["e.g. وع → وعليكم السلام ورحمة الله وبركاته. A shortcut is one word (no spaces) and is matched as a whole word, ignoring case. Shift+Enter adds a new line to the text. Leave a row empty to remove it."] =
             "مثال: وع ← وعليكم السلام ورحمة الله وبركاته. الاختصار كلمة واحدة (بدون مسافات) ويُطابَق ككلمة كاملة دون تمييز حالة الأحرف. Shift+Enter يضيف سطرًا جديدًا في النص. اترك الصف فارغًا لإزالته.",
         ["Text to write"] = "النص المكتوب",
+        ["Content"] = "المحتوى",
+        ["Type"] = "النوع",
+        ["Text"] = "نص",
+        ["Image"] = "صورة",
+        ["Edit content…"] = "تعديل المحتوى…",
+        ["Shortcut content"] = "محتوى الاختصار",
+        ["Type a shortcut in any app and press Space to replace it with its content"] =
+            "اكتب الاختصار في أي تطبيق واضغط مسافة ليُستبدل بمحتواه",
+        ["A shortcut is one word. Use Edit content to add text and multiple images in the exact order they should be pasted."] =
+            "الاختصار كلمة واحدة. استخدم «تعديل المحتوى» لإضافة نصوص وعدة صور بالترتيب الدقيق المطلوب للصق.",
+        ["Arrange text and images in the order they should be pasted"] =
+            "رتّب النصوص والصور بالتسلسل الذي يجب لصقها به",
+        ["Add text"] = "إضافة نص",
+        ["Add images…"] = "إضافة صور…",
+        ["Add images"] = "إضافة صور",
+        ["Paste image"] = "لصق صورة",
+        ["Pasted image"] = "صورة ملصقة",
+        ["Move up"] = "تحريك للأعلى",
+        ["Move down"] = "تحريك للأسفل",
+        ["Image files"] = "ملفات الصور",
+        ["All files"] = "كل الملفات",
+        ["{0} ({1:0.#} KB, stored with this shortcut)"] = "{0} ({1:0.#} كيلوبايت، محفوظة مع هذا الاختصار)",
+        ["Could not add {0}: {1}"] = "تعذّرت إضافة {0}: {1}",
+        ["Could not add the image: {0}"] = "تعذّرت إضافة الصورة: {0}",
+        ["The clipboard does not contain an image."] = "الحافظة لا تحتوي على صورة.",
+        ["The image must be 20 MB or smaller."] = "يجب ألا يتجاوز حجم الصورة 20 ميغابايت.",
+        ["The stored image must be 20 MB or smaller."] = "يجب ألا يتجاوز حجم الصورة المخزّنة 20 ميغابايت.",
+        ["The image dimensions are too large."] = "أبعاد الصورة كبيرة جداً.",
+        ["Add at least one text or image item."] = "أضف عنصر نص أو صورة واحداً على الأقل.",
         ["\"{0}\": a shortcut must be one word without spaces."] = "«{0}»: يجب أن يكون الاختصار كلمة واحدة بدون مسافات.",
         ["\"{0}\" is listed twice."] = "«{0}» مكرر.",
 

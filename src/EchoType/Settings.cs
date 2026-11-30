@@ -509,8 +509,7 @@ internal sealed class Settings {
             loaded.TextShortcuts ??= [];
             loaded.TextShortcuts.RemoveAll(s => s == null);
             foreach (var shortcut in loaded.TextShortcuts) {
-                shortcut.Trigger ??= "";
-                shortcut.Text ??= "";
+                shortcut.Normalize();
             }
             loaded.WorkspaceModes ??= [];
             foreach (var mode in loaded.WorkspaceModes) {

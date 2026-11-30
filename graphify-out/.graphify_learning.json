@@ -1,0 +1,38 @@
+{
+  "generated_at": "2026-11-30T17:27:38.804978+00:00",
+  "nodes": {
+    "src_echotype_trayappcontext_echotype_trayappcontext": {
+      "code_fingerprint": "6194a053ddf7db9133bbba57aea119d624a2a1473ba4aaaa6610c37405b60128",
+      "label": "TrayAppContext",
+      "last": "2026-11-07T08:35:56.655765+00:00",
+      "provenance": [
+        {
+          "date": "2026-11-07T08:35:56.655765+00:00",
+          "outcome": "useful",
+          "q": "Preload all transcription models at application startup and select the fastest-ready model as default"
+        }
+      ],
+      "score": 0.582780862,
+      "source_file": "src/EchoType/TrayAppContext.cs",
+      "status": "tentative",
+      "uses": 1
+    },
+    "src_echotype_web_chatgptwebcontroller_echotype_web_chatgptwebcontroller": {
+      "code_fingerprint": "438e9dd2d11e7aec252cf799225100de7f0e9e1c9f4d7d785482053020888e7d",
+      "label": "ChatGPTWebController",
+      "last": "2026-11-07T08:35:56.655765+00:00",
+      "provenance": [
+        {
+          "date": "2026-11-07T08:35:56.655765+00:00",
+          "outcome": "useful",
+          "q": "Preload all transcription models at application startup and select the fastest-ready model as default"
+        }
+      ],
+      "score": 0.582780862,
+      "source_file": "src/EchoType/Web/ChatGPTWebController.cs",
+      "status": "tentative",
+      "uses": 1
+    }
+  },
+  "version": 1
+}

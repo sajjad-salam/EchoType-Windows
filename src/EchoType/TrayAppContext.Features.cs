@@ -717,8 +717,12 @@ internal sealed partial class TrayAppContext {
             var existing = _settings.TextShortcuts.FirstOrDefault(s => string.Equals(s.Trigger, shortcut.Trigger, StringComparison.OrdinalIgnoreCase));
             if (existing != null) {
                 existing.Text = shortcut.Text ?? "";
+                existing.Parts = (shortcut.Parts ?? []).Where(p => p is not null).Select(p => p.Clone()).ToList();
+                existing.Normalize();
             } else {
-                _settings.TextShortcuts.Add(new TextShortcut { Trigger = shortcut.Trigger!, Text = shortcut.Text ?? "" });
+                var imported = shortcut.Clone();
+                imported.Normalize();
+                _settings.TextShortcuts.Add(imported);
             }
             texts++;
         }

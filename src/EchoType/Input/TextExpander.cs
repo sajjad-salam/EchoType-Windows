@@ -8,7 +8,7 @@ namespace EchoType.Input;
 /// Text shortcuts in any app: remembers the word being typed (via a second low-level
 /// keyboard hook, translated with the foreground window's keyboard layout) and, when
 /// Space follows a trigger, swallows that Space, erases the trigger with Backspace and
-/// pastes the expansion plus a space through the clipboard.
+/// pastes the ordered text/image expansion plus a space through the clipboard.
 ///
 /// The word is forgotten on anything that may move the caret or change the target:
 /// Enter, Tab, arrows and other non-character keys, Ctrl/Alt/Win shortcuts, mouse
@@ -25,7 +25,7 @@ namespace EchoType.Input;
 internal sealed class TextExpander : IDisposable {
 
     private const int BufferSize = 64;
-    private sealed record Entry(string Trigger, string Text);
+    private sealed record Entry(string Trigger, TextShortcutPart[] Parts);
 
     /// <summary>When false keys pass through untouched and nothing is remembered.</summary>
     public volatile bool Enabled;
@@ -69,8 +69,10 @@ internal sealed class TextExpander : IDisposable {
 
     public void Update(IEnumerable<TextShortcut> shortcuts, bool enabled) {
         _entries = shortcuts
-            .Select(s => new Entry(s.Trigger.Trim().ToLowerInvariant(), s.Text ?? ""))
-            .Where(e => TextShortcut.IsValidTrigger(e.Trigger) && e.Text.Length > 0)
+            .Select(s => new Entry(
+                s.Trigger.Trim().ToLowerInvariant(),
+                s.ContentParts().Select(p => p.Clone()).ToArray()))
+            .Where(e => TextShortcut.IsValidTrigger(e.Trigger) && e.Parts.Length > 0)
             .GroupBy(e => e.Trigger)
             .Select(g => g.First())
             .ToArray();
@@ -295,11 +297,15 @@ internal sealed class TextExpander : IDisposable {
     }
 
     private static void Send(Entry entry) {
-        // Paste the complete expansion at once. In particular, multiline text must not be
-        // replayed as Enter/Shift+Enter keystrokes because chat apps can submit each line.
-        string text = entry.Text.ReplaceLineEndings("\n") + " ";
         int erase = entry.Trigger.Count(c => !char.IsLowSurrogate(c));
-        Paster.ReplaceTypedText(text, erase);
+        if (entry.Parts.All(p => p.IsText)) {
+            // Preserve the original one-paste behavior for text-only shortcuts. In
+            // particular, multiline chat text must not be replayed line by line.
+            string text = string.Concat(entry.Parts.Select(p => p.Text.ReplaceLineEndings("\n"))) + " ";
+            Paster.ReplaceTypedText(text, erase);
+            return;
+        }
+        Paster.ReplaceTypedContent(entry.Parts, erase);
     }
 
     private static bool IsDown(uint vk) => (NativeMethods.GetAsyncKeyState((int)vk) & 0x8000) != 0;

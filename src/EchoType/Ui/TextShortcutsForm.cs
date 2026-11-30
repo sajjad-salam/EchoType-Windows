@@ -1,8 +1,8 @@
 namespace EchoType.Ui;
 
 /// <summary>
-/// Edit the typed text shortcuts: one row per shortcut, the trigger word → the text
-/// it expands to when followed by Space in any app.
+/// Edits typed shortcuts. Rich content is opened in a focused editor so multiple images
+/// and text blocks have an explicit, predictable order.
 /// </summary>
 internal sealed class TextShortcutsForm : Form {
 
@@ -11,7 +11,7 @@ internal sealed class TextShortcutsForm : Form {
     public List<TextShortcut> Result { get; private set; }
 
     public TextShortcutsForm(IEnumerable<TextShortcut> shortcuts) {
-        Result = shortcuts.Select(s => new TextShortcut { Trigger = s.Trigger, Text = s.Text }).ToList();
+        Result = shortcuts.Select(s => s.Clone()).ToList();
 
         Text = Loc.T("Text shortcuts");
         FormBorderStyle = FormBorderStyle.Sizable;
@@ -22,23 +22,21 @@ internal sealed class TextShortcutsForm : Form {
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Font;
         Font = SystemFonts.MessageBoxFont;
-        ClientSize = new Size(640, 460);
-        MinimumSize = new Size(480, 340);
+        ClientSize = new Size(760, 480);
+        MinimumSize = new Size(560, 360);
         Padding = new Padding(14);
 
         var title = new Label {
             Dock = DockStyle.Top,
             AutoSize = true,
-            Text = Loc.T("Type a shortcut in any app and press Space to replace it with its text"),
+            Text = Loc.T("Type a shortcut in any app and press Space to replace it with its content"),
             Margin = new Padding(0, 0, 0, 4),
         };
         var hint = new Label {
             Dock = DockStyle.Bottom,
             AutoSize = true,
             ForeColor = SystemColors.GrayText,
-            Text = Loc.T("e.g. وع → وعليكم السلام ورحمة الله وبركاته. A shortcut is one word (no spaces) and is "
-                + "matched as a whole word, ignoring case. Shift+Enter adds a new line to the text. "
-                + "Leave a row empty to remove it."),
+            Text = Loc.T("A shortcut is one word. Use Edit content to add text and multiple images in the exact order they should be pasted."),
             Padding = new Padding(0, 6, 0, 0),
         };
         _grid = new DataGridView {
@@ -55,27 +53,36 @@ internal sealed class TextShortcutsForm : Form {
         _grid.Columns.Add(new DataGridViewTextBoxColumn {
             Name = "trigger",
             HeaderText = Loc.T("Shortcut"),
-            FillWeight = 30,
+            FillWeight = 24,
             MaxInputLength = TextShortcut.MaxTriggerLength,
         });
         _grid.Columns.Add(new DataGridViewTextBoxColumn {
-            Name = "text",
-            HeaderText = Loc.T("Text to write"),
-            FillWeight = 70,
-            // Wrap mode makes the editing box multi-line, so Shift+Enter inserts a line break.
+            Name = "content",
+            HeaderText = Loc.T("Content"),
+            FillWeight = 58,
+            ReadOnly = true,
             DefaultCellStyle = { WrapMode = DataGridViewTriState.True },
         });
-        // Always edit the text as multi-line, whatever row styles say: a single-line box
-        // keeps only the first line of pasted text and ignores Shift+Enter.
-        _grid.EditingControlShowing += (_, e) => {
-            if (_grid.CurrentCell?.ColumnIndex == 1 && e.Control is TextBox box) {
-                box.Multiline = true;
-                box.AcceptsReturn = true;
-                box.WordWrap = true;
+        _grid.Columns.Add(new DataGridViewButtonColumn {
+            Name = "edit",
+            HeaderText = "",
+            Text = Loc.T("Edit content…"),
+            UseColumnTextForButtonValue = true,
+            FillWeight = 18,
+            MinimumWidth = 112,
+        });
+        _grid.CellContentClick += (_, e) => {
+            if (e.RowIndex >= 0 && e.ColumnIndex == _grid.Columns["edit"]!.Index) {
+                EditContent(e.RowIndex);
+            }
+        };
+        _grid.CellDoubleClick += (_, e) => {
+            if (e.RowIndex >= 0 && e.ColumnIndex == _grid.Columns["content"]!.Index) {
+                EditContent(e.RowIndex);
             }
         };
         foreach (var shortcut in Result) {
-            _grid.Rows.Add(shortcut.Trigger, shortcut.Text);
+            AddRow(shortcut);
         }
 
         var save = new Button { Text = Loc.T("Save"), AutoSize = true };
@@ -115,6 +122,50 @@ internal sealed class TextShortcutsForm : Form {
         }
     }
 
+    private void AddRow(TextShortcut shortcut) {
+        shortcut.Normalize();
+        int index = _grid.Rows.Add(shortcut.Trigger, Preview(shortcut));
+        _grid.Rows[index].Tag = shortcut;
+    }
+
+    private void EditContent(int rowIndex) {
+        DataGridViewRow row = _grid.Rows[rowIndex];
+        if (row.IsNewRow) {
+            int created = _grid.Rows.Add("", "");
+            row = _grid.Rows[created];
+        }
+        var shortcut = row.Tag as TextShortcut ?? new TextShortcut {
+            Trigger = row.Cells["trigger"].Value as string ?? "",
+        };
+        using var form = new TextShortcutContentForm(shortcut.ContentParts());
+        if (form.ShowDialog(this) != DialogResult.OK) {
+            return;
+        }
+        shortcut.Parts = form.Result.Select(p => p.Clone()).ToList();
+        shortcut.Normalize();
+        row.Tag = shortcut;
+        row.Cells["content"].Value = Preview(shortcut);
+    }
+
+    private static string Preview(TextShortcut shortcut) {
+        var pieces = new List<string>();
+        foreach (var part in shortcut.ContentParts()) {
+            if (part.IsImage) {
+                string name = string.IsNullOrWhiteSpace(part.FileName) ? Loc.T("Image") : part.FileName;
+                pieces.Add("[" + name + "]");
+            } else {
+                string text = part.Text.Replace("\r", "").Replace("\n", " ↵ ").Trim();
+                if (text.Length > 80) {
+                    text = text[..77] + "…";
+                }
+                if (text.Length > 0) {
+                    pieces.Add(text);
+                }
+            }
+        }
+        return string.Join("  →  ", pieces);
+    }
+
     private void RemoveSelected() {
         var rows = _grid.SelectedCells.Cast<DataGridViewCell>()
             .Select(c => c.OwningRow)
@@ -134,9 +185,11 @@ internal sealed class TextShortcutsForm : Form {
             if (row.IsNewRow) {
                 continue;
             }
-            string trigger = (row.Cells[0].Value as string ?? "").Trim();
-            string text = (row.Cells[1].Value as string ?? "").Trim();
-            if (trigger.Length == 0 || text.Length == 0) {
+            string trigger = (row.Cells["trigger"].Value as string ?? "").Trim();
+            var shortcut = row.Tag as TextShortcut ?? new TextShortcut();
+            shortcut.Trigger = trigger;
+            shortcut.Normalize();
+            if (trigger.Length == 0 || !shortcut.HasContent) {
                 continue;
             }
             if (!TextShortcut.IsValidTrigger(trigger)) {
@@ -147,8 +200,7 @@ internal sealed class TextShortcutsForm : Form {
                 Reject(row, Loc.F("\"{0}\" is listed twice.", trigger));
                 return;
             }
-            // Saved with plain \n line breaks; the expander converts them when it pastes.
-            shortcuts.Add(new TextShortcut { Trigger = trigger, Text = text.Replace("\r\n", "\n") });
+            shortcuts.Add(shortcut.Clone());
         }
         Result = shortcuts;
         DialogResult = DialogResult.OK;
@@ -156,7 +208,7 @@ internal sealed class TextShortcutsForm : Form {
     }
 
     private void Reject(DataGridViewRow row, string message) {
-        _grid.CurrentCell = row.Cells[0];
+        _grid.CurrentCell = row.Cells["trigger"];
         MessageBox.Show(this, message, Loc.T("Text shortcuts"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 }

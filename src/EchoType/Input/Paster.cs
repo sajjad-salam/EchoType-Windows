@@ -43,6 +43,52 @@ internal static class Paster {
     public static void ReplaceTypedText(string text, int charactersToErase) {
         CopyToClipboard(text);
 
+        EraseAndPaste(charactersToErase);
+        Log.Write("text-shortcuts: erased a " + charactersToErase + "-char trigger and pasted "
+            + text.Length + " chars");
+    }
+
+    /// <summary>
+    /// Replaces a typed trigger with ordered text and image parts. Each part is pasted
+    /// separately because the Windows clipboard has no mixed format accepted consistently
+    /// by native editors, browsers and Electron apps. The short pause lets the target read
+    /// one clipboard payload before it is replaced by the next one.
+    /// </summary>
+    public static void ReplaceTypedContent(IReadOnlyList<TextShortcutPart> parts, int charactersToErase) {
+        var usable = parts.Where(p => p is not null && p.HasContent).ToList();
+        bool first = true;
+        int pasted = 0;
+        foreach (var part in usable) {
+            if (!first) {
+                Thread.Sleep(160);
+            }
+            if (!PutShortcutPartOnClipboard(part)) {
+                continue;
+            }
+            if (first) {
+                EraseAndPaste(charactersToErase);
+                first = false;
+            } else {
+                SynthesizeCtrlV();
+            }
+            pasted++;
+        }
+
+        if (first) {
+            return; // every image was invalid; leave the typed trigger untouched
+        }
+
+        // The Space that activated the shortcut was swallowed. Restore it after the rich
+        // content, just as the original plain-text expander did.
+        Thread.Sleep(160);
+        CopyToClipboard(" ");
+        SynthesizeCtrlV();
+        Log.Write("text-shortcuts: erased a " + charactersToErase + "-char trigger and pasted "
+            + pasted + " ordered content part(s)");
+    }
+
+    private static void EraseAndPaste(int charactersToErase) {
+
         var inputs = new List<NativeMethods.INPUT>(charactersToErase * 2 + 8);
         LogHeldKeyReleases(NativeMethods.AppendHeldKeyReleases(inputs));
         for (int i = 0; i < charactersToErase; i++) {
@@ -56,9 +102,9 @@ internal static class Paster {
 
         uint sent = NativeMethods.SendInput(
             (uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<NativeMethods.INPUT>());
-        Log.Write("text-shortcuts: erased a " + charactersToErase + "-char trigger and pasted "
-            + text.Length + " chars" + (sent == inputs.Count ? "" : " (SendInput sent "
-            + sent + "/" + inputs.Count + ")"));
+        if (sent != inputs.Count) {
+            Log.Write("text-shortcuts: SendInput sent " + sent + "/" + inputs.Count);
+        }
     }
 
     /// <summary>
@@ -354,6 +400,27 @@ internal static class Paster {
             } catch (ExternalException) when (attempt < 4) {
                 Thread.Sleep(50);
             }
+        }
+    }
+
+    private static bool PutShortcutPartOnClipboard(TextShortcutPart part) {
+        if (part.IsText) {
+            CopyToClipboard(part.Text.ReplaceLineEndings("\n"));
+            return true;
+        }
+        if (part.ImageData is not { Length: > 0 } bytes) {
+            return false;
+        }
+        try {
+            using var stream = new MemoryStream(bytes, writable: false);
+            using var source = Image.FromStream(stream);
+            // Detach the bitmap from its stream before placing it on the clipboard.
+            using var image = new Bitmap(source);
+            CopyImageToClipboard(image);
+            return true;
+        } catch (Exception ex) {
+            Log.Write("text-shortcuts: skipped invalid image " + part.FileName + " (" + ex.Message + ")");
+            return false;
         }
     }
 
