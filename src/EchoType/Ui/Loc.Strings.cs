@@ -456,27 +456,30 @@ internal static partial class Loc {
         ["Shortcut content"] = "محتوى الاختصار",
         ["Type a shortcut in any app and press Space to replace it with its content"] =
             "اكتب الاختصار في أي تطبيق واضغط مسافة ليُستبدل بمحتواه",
-        ["A shortcut is one word. Use Edit content to add text and multiple images in the exact order they should be pasted."] =
-            "الاختصار كلمة واحدة. استخدم «تعديل المحتوى» لإضافة نصوص وعدة صور بالترتيب الدقيق المطلوب للصق.",
-        ["Arrange text and images in the order they should be pasted"] =
-            "رتّب النصوص والصور بالتسلسل الذي يجب لصقها به",
-        ["Add text"] = "إضافة نص",
-        ["Add images…"] = "إضافة صور…",
+        ["A shortcut is one word. Use Edit content to write the text and add multiple images below it."] =
+            "الاختصار كلمة واحدة. استخدم «تعديل المحتوى» لكتابة النص وإضافة عدة صور تحته.",
+        ["Add multiple images…"] = "إضافة عدة صور…",
         ["Add images"] = "إضافة صور",
         ["Paste image"] = "لصق صورة",
         ["Pasted image"] = "صورة ملصقة",
-        ["Move up"] = "تحريك للأعلى",
-        ["Move down"] = "تحريك للأسفل",
         ["Image files"] = "ملفات الصور",
         ["All files"] = "كل الملفات",
-        ["{0} ({1:0.#} KB, stored with this shortcut)"] = "{0} ({1:0.#} كيلوبايت، محفوظة مع هذا الاختصار)",
+        ["Images pasted after the text"] = "الصور التي ستُلصق بعد النص",
+        ["Size"] = "الحجم",
+        ["{0:0.#} KB"] = "{0:0.#} كيلوبايت",
+        ["Add image files directly, or paste Obsidian image links in the text. Images are placed after the text."] =
+            "أضف ملفات الصور مباشرة، أو الصق روابط صور Obsidian داخل النص. ستوضع الصور بعد النص.",
+        ["Obsidian links such as ![[image.png]] are converted to stored images when you save."] =
+            "روابط Obsidian مثل ![[image.png]] تتحوّل إلى صور مخزّنة عند الحفظ.",
+        ["One or more image links could not be found. Add those images directly before saving."] =
+            "تعذّر العثور على صورة أو أكثر من الروابط. أضف تلك الصور مباشرة قبل الحفظ.",
+        ["Add text or at least one image."] = "أضف نصًا أو صورة واحدة على الأقل.",
         ["Could not add {0}: {1}"] = "تعذّرت إضافة {0}: {1}",
         ["Could not add the image: {0}"] = "تعذّرت إضافة الصورة: {0}",
         ["The clipboard does not contain an image."] = "الحافظة لا تحتوي على صورة.",
         ["The image must be 20 MB or smaller."] = "يجب ألا يتجاوز حجم الصورة 20 ميغابايت.",
         ["The stored image must be 20 MB or smaller."] = "يجب ألا يتجاوز حجم الصورة المخزّنة 20 ميغابايت.",
         ["The image dimensions are too large."] = "أبعاد الصورة كبيرة جداً.",
-        ["Add at least one text or image item."] = "أضف عنصر نص أو صورة واحداً على الأقل.",
         ["\"{0}\": a shortcut must be one word without spaces."] = "«{0}»: يجب أن يكون الاختصار كلمة واحدة بدون مسافات.",
         ["\"{0}\" is listed twice."] = "«{0}» مكرر.",
 

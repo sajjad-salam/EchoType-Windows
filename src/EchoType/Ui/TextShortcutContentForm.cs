@@ -1,19 +1,27 @@
 using System.Drawing.Imaging;
+using System.Text.RegularExpressions;
+using EchoType.Input;
 
 namespace EchoType.Ui;
 
-/// <summary>Ordered block editor used by a text shortcut. Image bytes stay in memory until Save.</summary>
+/// <summary>Simple text editor with zero or more images that are always pasted after the text.</summary>
 internal sealed class TextShortcutContentForm : Form {
 
     private const long MaxImageBytes = 20L * 1024 * 1024;
+    private const int MaxReferencedImages = 50;
 
-    private readonly DataGridView _grid;
-    private readonly List<TextShortcutPart> _parts;
+    private static readonly Regex RemainingImageReference = new(
+        @"!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^\)]+\)", RegexOptions.Compiled);
+
+    private readonly TextBox _text;
+    private readonly DataGridView _imagesGrid;
+    private readonly List<TextShortcutPart> _images;
 
     public IReadOnlyList<TextShortcutPart> Result { get; private set; } = [];
 
     public TextShortcutContentForm(IEnumerable<TextShortcutPart> parts) {
-        _parts = parts.Select(p => p.Clone()).ToList();
+        var content = parts.Select(p => p.Clone()).ToList();
+        _images = content.Where(p => p.IsImage && p.HasContent).ToList();
 
         Text = Loc.T("Shortcut content");
         FormBorderStyle = FormBorderStyle.Sizable;
@@ -24,151 +32,130 @@ internal sealed class TextShortcutContentForm : Form {
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Font;
         Font = SystemFonts.MessageBoxFont;
-        ClientSize = new Size(760, 500);
-        MinimumSize = new Size(580, 380);
+        ClientSize = new Size(760, 540);
+        MinimumSize = new Size(580, 420);
         Padding = new Padding(14);
 
-        var title = new Label {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            Text = Loc.T("Arrange text and images in the order they should be pasted"),
-            Padding = new Padding(0, 0, 0, 8),
+        _text = new TextBox {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            AcceptsReturn = true,
+            AcceptsTab = true,
+            ScrollBars = ScrollBars.Vertical,
+            WordWrap = true,
+            Text = string.Concat(content.Where(p => p.IsText).Select(p => p.Text)),
         };
-        _grid = new DataGridView {
+        _imagesGrid = new DataGridView {
             Dock = DockStyle.Fill,
             AllowUserToAddRows = false,
             AllowUserToDeleteRows = false,
-            AllowUserToResizeRows = true,
+            AllowUserToResizeRows = false,
             RowHeadersVisible = false,
+            ReadOnly = true,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-            AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells,
             BackgroundColor = SystemColors.Window,
-            MultiSelect = false,
+            MultiSelect = true,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         };
-        _grid.Columns.Add(new DataGridViewTextBoxColumn {
-            Name = "kind",
-            HeaderText = Loc.T("Type"),
-            FillWeight = 18,
-            ReadOnly = true,
+        _imagesGrid.Columns.Add(new DataGridViewTextBoxColumn {
+            Name = "name",
+            HeaderText = Loc.T("Images pasted after the text"),
+            FillWeight = 75,
         });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn {
-            Name = "value",
-            HeaderText = Loc.T("Content"),
-            FillWeight = 82,
-            DefaultCellStyle = { WrapMode = DataGridViewTriState.True },
+        _imagesGrid.Columns.Add(new DataGridViewTextBoxColumn {
+            Name = "size",
+            HeaderText = Loc.T("Size"),
+            FillWeight = 25,
         });
-        _grid.CellBeginEdit += (_, e) => {
-            if (_grid.Rows[e.RowIndex].Tag is TextShortcutPart part && part.IsImage) {
-                e.Cancel = true;
-            }
-        };
-        _grid.CellEndEdit += (_, e) => UpdateTextPart(_grid.Rows[e.RowIndex]);
-        _grid.EditingControlShowing += (_, e) => {
-            if (e.Control is TextBox box) {
-                box.Multiline = true;
-                box.AcceptsReturn = true;
-                box.WordWrap = true;
-            }
-        };
 
-        var addText = new Button { Text = Loc.T("Add text"), AutoSize = true };
-        var addImages = new Button { Text = Loc.T("Add images…"), AutoSize = true };
+        var addImages = new Button { Text = Loc.T("Add multiple images…"), AutoSize = true };
         var pasteImage = new Button { Text = Loc.T("Paste image"), AutoSize = true };
-        var up = new Button { Text = Loc.T("Move up"), AutoSize = true };
-        var down = new Button { Text = Loc.T("Move down"), AutoSize = true };
         var remove = new Button { Text = Loc.T("Remove selected"), AutoSize = true };
-        addText.Click += (_, _) => AddText();
         addImages.Click += (_, _) => AddImages();
         pasteImage.Click += (_, _) => PasteImage();
-        up.Click += (_, _) => MoveSelected(-1);
-        down.Click += (_, _) => MoveSelected(1);
-        remove.Click += (_, _) => RemoveSelected();
-
-        var tools = new FlowLayoutPanel {
-            Dock = DockStyle.Bottom,
+        remove.Click += (_, _) => RemoveSelectedImages();
+        var imageTools = new FlowLayoutPanel {
+            Dock = DockStyle.Fill,
             AutoSize = true,
-            WrapContents = true,
-            Padding = new Padding(0, 10, 0, 0),
+            WrapContents = false,
         };
-        tools.Controls.Add(addText);
-        tools.Controls.Add(addImages);
-        tools.Controls.Add(pasteImage);
-        tools.Controls.Add(up);
-        tools.Controls.Add(down);
-        tools.Controls.Add(remove);
+        imageTools.Controls.Add(addImages);
+        imageTools.Controls.Add(pasteImage);
+        imageTools.Controls.Add(remove);
 
         var save = new Button { Text = Loc.T("Save"), AutoSize = true };
         var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel, AutoSize = true };
         save.Click += (_, _) => Save();
         CancelButton = cancel;
         var actions = new FlowLayoutPanel {
-            Dock = DockStyle.Bottom,
+            Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
             WrapContents = false,
-            Padding = new Padding(0, 10, 0, 0),
         };
         actions.Controls.Add(cancel);
         actions.Controls.Add(save);
 
-        Controls.Add(_grid);
-        Controls.Add(title);
-        Controls.Add(tools);
-        Controls.Add(actions);
-        RenderRows();
+        var layout = new TableLayoutPanel {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 7,
+            Padding = new Padding(0),
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 135));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(new Label {
+            AutoSize = true,
+            Text = Loc.T("Text"),
+            Padding = new Padding(0, 0, 0, 6),
+        }, 0, 0);
+        layout.Controls.Add(_text, 0, 1);
+        layout.Controls.Add(new Label {
+            AutoSize = true,
+            Text = Loc.T("Add image files directly, or paste Obsidian image links in the text. Images are placed after the text."),
+            ForeColor = SystemColors.GrayText,
+            Padding = new Padding(0, 10, 0, 6),
+        }, 0, 2);
+        layout.Controls.Add(_imagesGrid, 0, 3);
+        layout.Controls.Add(imageTools, 0, 4);
+        layout.Controls.Add(new Label {
+            AutoSize = true,
+            Text = Loc.T("Obsidian links such as ![[image.png]] are converted to stored images when you save."),
+            ForeColor = SystemColors.GrayText,
+            Padding = new Padding(0, 8, 0, 0),
+        }, 0, 5);
+        layout.Controls.Add(actions, 0, 6);
+
+        Controls.Add(layout);
+        RenderImages();
         Loc.ApplyTo(this);
         DialogTheme.Apply(this);
         DialogTheme.Primary(save);
         DialogTheme.Danger(remove);
     }
 
-    private int InsertIndex() => _grid.CurrentRow is { Index: var i } && i >= 0 ? i + 1 : _parts.Count;
-
-    private void CommitEdits() {
-        _grid.EndEdit();
-        foreach (DataGridViewRow row in _grid.Rows) {
-            UpdateTextPart(row);
-        }
+    protected override void OnShown(EventArgs e) {
+        base.OnShown(e);
+        _text.Select();
+        _text.SelectionStart = _text.TextLength;
     }
 
-    private static void UpdateTextPart(DataGridViewRow row) {
-        if (row.Tag is TextShortcutPart { IsText: true } part) {
-            part.Text = (row.Cells["value"].Value as string ?? "").ReplaceLineEndings("\n");
+    private void RenderImages() {
+        _imagesGrid.Rows.Clear();
+        foreach (var image in _images) {
+            string name = string.IsNullOrWhiteSpace(image.FileName) ? Loc.T("Image") : image.FileName;
+            int index = _imagesGrid.Rows.Add(name, Loc.F("{0:0.#} KB", (image.ImageData?.Length ?? 0) / 1024d));
+            _imagesGrid.Rows[index].Tag = image;
         }
-    }
-
-    private void RenderRows(int select = -1) {
-        _grid.Rows.Clear();
-        foreach (var part in _parts) {
-            string kind = part.IsImage ? Loc.T("Image") : Loc.T("Text");
-            string value = part.IsImage ? ImageDescription(part) : part.Text;
-            int index = _grid.Rows.Add(kind, value);
-            _grid.Rows[index].Tag = part;
-            _grid.Rows[index].Cells["value"].ReadOnly = part.IsImage;
-        }
-        if (select >= 0 && select < _grid.Rows.Count) {
-            _grid.CurrentCell = _grid.Rows[select].Cells["value"];
-            _grid.Rows[select].Selected = true;
-        }
-    }
-
-    private static string ImageDescription(TextShortcutPart part) {
-        string name = string.IsNullOrWhiteSpace(part.FileName) ? Loc.T("Image") : part.FileName;
-        double kb = (part.ImageData?.Length ?? 0) / 1024d;
-        return Loc.F("{0} ({1:0.#} KB, stored with this shortcut)", name, kb);
-    }
-
-    private void AddText() {
-        CommitEdits();
-        int index = InsertIndex();
-        _parts.Insert(index, TextShortcutPart.FromText(""));
-        RenderRows(index);
-        _grid.BeginEdit(true);
     }
 
     private void AddImages() {
-        CommitEdits();
         using var dialog = new OpenFileDialog {
             Title = Loc.T("Add images"),
             Filter = Loc.T("Image files") + "|*.png;*.jpg;*.jpeg;*.gif;*.bmp|" + Loc.T("All files") + "|*.*",
@@ -178,21 +165,30 @@ internal sealed class TextShortcutContentForm : Form {
         if (dialog.ShowDialog(this) != DialogResult.OK) {
             return;
         }
-        int index = InsertIndex();
-        foreach (string path in dialog.FileNames) {
+        AddImagePaths(dialog.FileNames);
+    }
+
+    private bool AddImagePaths(IEnumerable<string> paths) {
+        var pending = new List<TextShortcutPart>();
+        foreach (string path in paths) {
             try {
                 byte[] png = LoadAsPng(path);
-                _parts.Insert(index++, TextShortcutPart.FromImage(png, Path.GetFileName(path)));
+                pending.Add(TextShortcutPart.FromImage(png, Path.GetFileName(path)));
             } catch (Exception ex) {
                 MessageBox.Show(this, Loc.F("Could not add {0}: {1}", Path.GetFileName(path), ex.Message),
                     Loc.T("Shortcut content"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
             }
         }
-        RenderRows(Math.Max(0, index - 1));
+        if (pending.Count == 0) {
+            return false;
+        }
+        _images.AddRange(pending);
+        RenderImages();
+        return true;
     }
 
     private void PasteImage() {
-        CommitEdits();
         try {
             if (!Clipboard.ContainsImage() || Clipboard.GetImage() is not Image image) {
                 MessageBox.Show(this, Loc.T("The clipboard does not contain an image."),
@@ -200,15 +196,57 @@ internal sealed class TextShortcutContentForm : Form {
                 return;
             }
             using (image) {
-                byte[] png = SavePng(image);
-                int index = InsertIndex();
-                _parts.Insert(index, TextShortcutPart.FromImage(png, Loc.T("Pasted image")));
-                RenderRows(index);
+                _images.Add(TextShortcutPart.FromImage(SavePng(image), Loc.T("Pasted image")));
             }
+            RenderImages();
         } catch (Exception ex) {
             MessageBox.Show(this, Loc.F("Could not add the image: {0}", ex.Message),
                 Loc.T("Shortcut content"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    private void RemoveSelectedImages() {
+        var selected = _imagesGrid.SelectedRows.Cast<DataGridViewRow>()
+            .Select(r => r.Index)
+            .OrderByDescending(i => i)
+            .ToList();
+        foreach (int index in selected) {
+            if (index >= 0 && index < _images.Count) {
+                _images.RemoveAt(index);
+            }
+        }
+        RenderImages();
+    }
+
+    private void Save() {
+        string text = _text.Text.ReplaceLineEndings("\n");
+        var extracted = ImageReferences.Extract(text, MaxReferencedImages);
+        if (extracted.Paths.Count > 0) {
+            if (!AddImagePaths(extracted.Paths)) {
+                return;
+            }
+            text = extracted.Remainder;
+            _text.Text = text;
+        }
+        if (RemainingImageReference.IsMatch(text)) {
+            MessageBox.Show(this, Loc.T("One or more image links could not be found. Add those images directly before saving."),
+                Loc.T("Shortcut content"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var result = new List<TextShortcutPart>();
+        if (!string.IsNullOrWhiteSpace(text)) {
+            result.Add(TextShortcutPart.FromText(text));
+        }
+        result.AddRange(_images.Select(p => p.Clone()));
+        if (result.Count == 0) {
+            MessageBox.Show(this, Loc.T("Add text or at least one image."),
+                Loc.T("Shortcut content"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        Result = result;
+        DialogResult = DialogResult.OK;
+        Close();
     }
 
     private static byte[] LoadAsPng(string path) {
@@ -233,39 +271,5 @@ internal sealed class TextShortcutContentForm : Form {
             throw new InvalidOperationException(Loc.T("The stored image must be 20 MB or smaller."));
         }
         return output.ToArray();
-    }
-
-    private void MoveSelected(int direction) {
-        CommitEdits();
-        int from = _grid.CurrentRow?.Index ?? -1;
-        int to = from + direction;
-        if (from < 0 || to < 0 || to >= _parts.Count) {
-            return;
-        }
-        (_parts[from], _parts[to]) = (_parts[to], _parts[from]);
-        RenderRows(to);
-    }
-
-    private void RemoveSelected() {
-        CommitEdits();
-        int index = _grid.CurrentRow?.Index ?? -1;
-        if (index < 0 || index >= _parts.Count) {
-            return;
-        }
-        _parts.RemoveAt(index);
-        RenderRows(Math.Min(index, _parts.Count - 1));
-    }
-
-    private void Save() {
-        CommitEdits();
-        _parts.RemoveAll(p => !p.HasContent);
-        if (_parts.Count == 0) {
-            MessageBox.Show(this, Loc.T("Add at least one text or image item."),
-                Loc.T("Shortcut content"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        Result = _parts.Select(p => p.Clone()).ToList();
-        DialogResult = DialogResult.OK;
-        Close();
     }
 }

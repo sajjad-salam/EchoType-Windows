@@ -23,17 +23,19 @@ internal static class ImageReferences {
 
     internal sealed record Result(IReadOnlyList<string> Paths, string Remainder);
 
-    public static Result Extract(string selection) {
+    public static Result Extract(string selection, int maxImages = MaxImages) {
         var paths = new List<string>();
         string text = selection;
 
-        text = WikiEmbed.Replace(text, m => Take(m.Groups[1].Value, paths) ? "" : m.Value);
-        text = MarkdownImage.Replace(text, m => Take(m.Groups[1].Value, paths) ? "" : m.Value);
+        // Keep a separator where an inline embed was removed so the surrounding words do
+        // not get joined together ("before![[image]]after" -> "before after").
+        text = WikiEmbed.Replace(text, m => Take(m.Groups[1].Value, paths, maxImages) ? " " : m.Value);
+        text = MarkdownImage.Replace(text, m => Take(m.Groups[1].Value, paths, maxImages) ? " " : m.Value);
 
         // A line that is just a path (Explorer's "Copy as path", a typed link, …).
         var lines = text.Split('\n');
         for (int i = 0; i < lines.Length; i++) {
-            if (Take(lines[i], paths)) {
+            if (Take(lines[i], paths, maxImages)) {
                 lines[i] = "";
             }
         }
@@ -41,8 +43,8 @@ internal static class ImageReferences {
         return new Result(paths, paths.Count == 0 ? selection : remainder);
     }
 
-    private static bool Take(string reference, List<string> paths) {
-        if (paths.Count >= MaxImages) {
+    private static bool Take(string reference, List<string> paths, int maxImages) {
+        if (paths.Count >= maxImages) {
             return false;
         }
         string? path = Resolve(reference);

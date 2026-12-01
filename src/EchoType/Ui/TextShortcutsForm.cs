@@ -36,7 +36,7 @@ internal sealed class TextShortcutsForm : Form {
             Dock = DockStyle.Bottom,
             AutoSize = true,
             ForeColor = SystemColors.GrayText,
-            Text = Loc.T("A shortcut is one word. Use Edit content to add text and multiple images in the exact order they should be pasted."),
+            Text = Loc.T("A shortcut is one word. Use Edit content to write the text and add multiple images below it."),
             Padding = new Padding(0, 6, 0, 0),
         };
         _grid = new DataGridView {
