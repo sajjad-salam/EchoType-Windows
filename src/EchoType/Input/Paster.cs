@@ -12,6 +12,10 @@ namespace EchoType.Input;
 /// </summary>
 internal static class Paster {
 
+    // Chromium and Electron may read a pasted clipboard image on a later event-loop
+    // turn. Do not replace the clipboard with the next image immediately.
+    private const int RichPartPasteDelayMs = 500;
+
     internal enum Outcome { Pasted, CopiedToClipboard }
 
     internal readonly struct DeliverResult {
@@ -57,10 +61,11 @@ internal static class Paster {
     public static void ReplaceTypedContent(IReadOnlyList<TextShortcutPart> parts, int charactersToErase) {
         var usable = parts.Where(p => p is not null && p.HasContent).ToList();
         bool first = true;
+        bool lastPastedWasText = false;
         int pasted = 0;
         foreach (var part in usable) {
             if (!first) {
-                Thread.Sleep(160);
+                Thread.Sleep(RichPartPasteDelayMs);
             }
             if (!PutShortcutPartOnClipboard(part)) {
                 continue;
@@ -71,6 +76,7 @@ internal static class Paster {
             } else {
                 SynthesizeCtrlV();
             }
+            lastPastedWasText = part.IsText;
             pasted++;
         }
 
@@ -78,11 +84,14 @@ internal static class Paster {
             return; // every image was invalid; leave the typed trigger untouched
         }
 
-        // The Space that activated the shortcut was swallowed. Restore it after the rich
-        // content, just as the original plain-text expander did.
-        Thread.Sleep(160);
-        CopyToClipboard(" ");
-        SynthesizeCtrlV();
+        // When the final item is an image, leave its PNG on the clipboard. Replacing it
+        // immediately with a space can invalidate lazy clipboard reads in Chromium.
+        // A final text item still gets the swallowed activation space restored.
+        if (lastPastedWasText) {
+            Thread.Sleep(RichPartPasteDelayMs);
+            CopyToClipboard(" ");
+            SynthesizeCtrlV();
+        }
         Log.Write("text-shortcuts: erased a " + charactersToErase + "-char trigger and pasted "
             + pasted + " ordered content part(s)");
     }
@@ -389,13 +398,24 @@ internal static class Paster {
     private static void CopyImageToClipboard(Image image) {
         using var png = new MemoryStream();
         image.Save(png, ImageFormat.Png);
-        png.Position = 0;
+        CopyPngToClipboard(png.ToArray(), image);
+    }
+
+    /// <summary>
+    /// Publishes both a native bitmap and the registered PNG clipboard format. The PNG
+    /// value must be a Stream: passing byte[] makes Windows Forms serialize the CLR array,
+    /// so Chromium sees an image/png item whose bytes are not actually a PNG.
+    /// </summary>
+    private static void CopyPngToClipboard(byte[] pngBytes, Image bitmap) {
+        using var png = new MemoryStream(pngBytes, writable: false);
         var data = new DataObject();
-        data.SetImage(image);
-        data.SetData("PNG", false, png.ToArray());
+        data.SetImage(bitmap);
+        data.SetData("PNG", false, png);
         for (int attempt = 0; ; attempt++) {
             try {
+                png.Position = 0;
                 Clipboard.SetDataObject(data, true);
+                Log.Write("clipboard: copied valid PNG image (" + pngBytes.Length + " bytes)");
                 return;
             } catch (ExternalException) when (attempt < 4) {
                 Thread.Sleep(50);
@@ -414,9 +434,10 @@ internal static class Paster {
         try {
             using var stream = new MemoryStream(bytes, writable: false);
             using var source = Image.FromStream(stream);
-            // Detach the bitmap from its stream before placing it on the clipboard.
+            // The bitmap supplies CF_DIB for native apps; Chromium receives the original,
+            // already validated PNG bytes through the registered PNG format.
             using var image = new Bitmap(source);
-            CopyImageToClipboard(image);
+            CopyPngToClipboard(bytes, image);
             return true;
         } catch (Exception ex) {
             Log.Write("text-shortcuts: skipped invalid image " + part.FileName + " (" + ex.Message + ")");
