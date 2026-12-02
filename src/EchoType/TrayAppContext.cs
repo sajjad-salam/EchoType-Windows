@@ -58,7 +58,6 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     private readonly ToolStripMenuItem _recordingModeRoot;
     private readonly ToolStripMenuItem _holdModeItem;
     private readonly ToolStripMenuItem _toggleModeItem;
-    private readonly ToolStripMenuItem _chatGptTranslateItem;
     private readonly ToolStripMenuItem _pasteLastItem;
     private readonly Control _marshal = new(); // UI-thread marshal target for the hook
     private readonly Settings _settings;
@@ -91,7 +90,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     private readonly ToolStripMenuItem _claudeCleanItem;
     private int _cleanWarmupEpoch;
     private bool _cleanPromptUiOpen;
-    private bool _openAiKeyUiOpen;
+    private bool _translationKeyUiOpen;
     private bool _wordReplacementsUiOpen;
     private bool _textShortcutsUiOpen;
     private bool _workspaceModesUiOpen;
@@ -129,8 +128,6 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     /// <summary>A recording shortcut pressed while <see cref="_recorderJob"/> had the page; it starts once the page is free.</summary>
     private HotkeyChord _pendingChord;
     private bool _pendingHeld;
-    /// <summary>ChatGPT window that only translates; see <see cref="TranslateWeb"/>.</summary>
-    private ChatGPTWebController? _translateWeb;
     private bool _askModel;
     private bool _translate;
     /// <summary>Set while the Translate selection shortcut copies and translates a selection.</summary>
@@ -283,25 +280,16 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         translateRoot.DropDownItems.Add(_translateSelectionLanguageRoot);
         translateRoot.DropDownItems.Add(_translateSelectionShortcutItem);
         translateRoot.DropDownItems.Add(new ToolStripSeparator());
-        _chatGptTranslateItem = new ToolStripMenuItem(Loc.T("Translate with ChatGPT")) {
-            CheckOnClick = true,
-            Checked = _settings.TranslateWithChatGpt,
-        };
-        _chatGptTranslateItem.CheckedChanged += (_, _) => {
-            if (_settings.TranslateWithChatGpt == _chatGptTranslateItem.Checked) {
-                return;
-            }
-            SetTranslateWithChatGpt(_chatGptTranslateItem.Checked);
-            ShowBalloon(_settings.TranslateWithChatGpt
-                ? Loc.T("Translations now come from ChatGPT.")
-                : Loc.F("Translations now come from {0}.", ClassicTranslationEngine), OverlayKind.Success);
-        };
-        translateRoot.DropDownItems.Add(_chatGptTranslateItem);
-        translateRoot.DropDownItems.Add(Loc.T("Open ChatGPT translation window…"), null, (_, _) => {
-            TranslateWeb.ShowLoginWindow();
-            NotifyUi();
-        });
-        translateRoot.DropDownItems.Add(Loc.T("OpenAI API key (translation)…"), null, (_, _) => EditOpenAiKey());
+        var providerMenu = new ToolStripMenuItem(Loc.T("Translation provider"));
+        foreach (TranslationProvider provider in Enum.GetValues<TranslationProvider>()) {
+            var item = new ToolStripMenuItem(ApiTranslation.Name(provider));
+            item.Click += (_, _) => SetTranslationProvider(provider);
+            providerMenu.DropDownOpening += (_, _) => item.Checked = _settings.TranslationProvider == provider;
+            providerMenu.DropDownItems.Add(item);
+        }
+        translateRoot.DropDownItems.Add(providerMenu);
+        translateRoot.DropDownItems.Add(Loc.T("Groq API key…"), null, (_, _) => EditTranslationKey(TranslationProvider.Groq));
+        translateRoot.DropDownItems.Add(Loc.T("Gemini API key…"), null, (_, _) => EditTranslationKey(TranslationProvider.Gemini));
 
         var commandsRoot = new ToolStripMenuItem(Loc.T("Commands"));
         commandsRoot.DropDownItems.Add(_commandsRoot);
@@ -396,7 +384,6 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         // Open all transcription providers together. The first page whose composer and
         // dictation mic are genuinely ready becomes this launch's default transcriber.
         _ = SelectFastestStartupModelAsync();
-        _ = WarmupTranslateWindowAsync();
         InitFeatures();
     }
 
@@ -562,31 +549,33 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         ShowBalloon(Loc.F("Cleaning model: {0}.", Gen.Site.DisplayName), OverlayKind.Success);
     }
 
-    private void EditOpenAiKey() {
-        if (_openAiKeyUiOpen) {
+    private void EditTranslationKey(TranslationProvider provider) {
+        if (_translationKeyUiOpen) {
             return;
         }
-        _openAiKeyUiOpen = true;
+        _translationKeyUiOpen = true;
+        string name = ApiTranslation.Name(provider);
         try {
-            using var form = new OpenAiKeyForm(_settings.OpenAiApiKey, _settings.OpenAiTranslationModel);
+            string key = ApiTranslation.ConfiguredKey(_settings, provider);
+            using var form = new TranslationKeyForm(provider, key);
             IWin32Window? owner = _window is { Visible: true, IsDisposed: false } ? _window : null;
-            if (form.ShowDialog(owner) != DialogResult.OK || form.Result == _settings.OpenAiApiKey) {
+            if (form.ShowDialog(owner) != DialogResult.OK || form.Result == key) {
                 return;
             }
-            _settings.OpenAiApiKey = form.Result;
+            if (provider == TranslationProvider.Groq) {
+                _settings.GroqApiKey = form.Result;
+            } else {
+                _settings.GeminiApiKey = form.Result;
+            }
             _settings.Save();
-            Log.Write("settings: openAiApiKey " + (form.Result.Length == 0 ? "cleared" : "set"));
-            ShowBalloon(form.Result.Length == 0
-                ? "OpenAI key cleared — translation uses Google Translate."
-                : "OpenAI key saved — translation uses OpenAI.", OverlayKind.Success);
-            UpdateTranslateMenu();
+            Log.Write("settings: " + name + " API key " + (form.Result.Length == 0 ? "cleared" : "set"));
             NotifyUi();
         } catch (Exception ex) {
-            Log.Write("openai key ui: " + ex);
-            MessageBox.Show("Could not open the OpenAI key settings: " + ex.Message, "EchoType",
+            Log.Write("translation key settings: " + ex.GetType().Name);
+            MessageBox.Show(Loc.F("Could not open the {0} API key settings.", name), "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
-            _openAiKeyUiOpen = false;
+            _translationKeyUiOpen = false;
         }
     }
 
@@ -1767,23 +1756,20 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         }
     }
 
-    /// <summary>
-    /// Translate shortcut: the model page only transcribed; ChatGPT web (its own window)
-    /// translates the transcript, falling back to OpenAI with a key, then Google Translate.
-    /// On failure the original transcript is left on the clipboard.
-    /// </summary>
+    /// <summary>Translate the transcript and preserve it on the clipboard if translation fails.</summary>
     private async Task DeliverTranslationAsync(DictationJob job, string transcript) {
-        JobProgress(job, WorkStage.Translating, _settings.TranslateWithChatGpt ? "ChatGPT" : ClassicTranslationEngine);
+        TranslationProvider provider = _settings.TranslationProvider;
+        string engine = ApiTranslation.Name(provider);
+        JobProgress(job, WorkStage.Translating, engine);
         CopyTranscript(transcript);
         string target = TranslateTargetFor(job);
 
         string translated;
         try {
-            string? byChatGpt = await TryChatGptTranslateAsync(transcript, target, formatted: false, job.Cancel.Token,
-                web => job.Waiting = web);
-            translated = byChatGpt != null
-                ? MarkdownRtf.ToPlainText(byChatGpt)
-                : await TranslateAsync(transcript, target);
+            translated = provider == TranslationProvider.GoogleTranslate
+                ? (await GoogleTranslation.TranslateAsync(transcript, target).WaitAsync(job.Cancel.Token)).Trim()
+                : await ApiTranslation.TranslateAsync(provider, transcript, target,
+                    ApiTranslation.ResolveKey(_settings, provider), job.Cancel.Token);
         } catch (OperationCanceledException) when (job.Cancelled) {
             return;
         } catch (Exception ex) {
@@ -1794,9 +1780,10 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             if (!await BeforeDeliverAsync(job)) {
                 return;
             }
-            RecordHistory(job, "translate", transcript, "", "", failed: true, note: Loc.T("translation failed"));
+            string error = ApiTranslation.ErrorFor(ex, provider);
+            RecordHistory(job, "translate", transcript, "", engine, failed: true, note: error);
             Sounds.Error();
-            ShowBalloon(Loc.T("Translation failed — transcript copied to clipboard."), OverlayKind.Error);
+            ShowBalloon(error + Loc.T(" Transcript copied to clipboard."), OverlayKind.Error);
             return;
         }
         // A translation pastes as soon as it is ready; an empty one waits to report the error.
@@ -1811,8 +1798,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         }
 
         Log.Write("translate: delivering " + translated.Length + " chars");
-        RecordHistory(job, "translate", transcript, translated,
-            _settings.TranslateWithChatGpt ? "ChatGPT" : ClassicTranslationEngine, note: GoogleTranslation.NameFor(target));
+        RecordHistory(job, "translate", transcript, translated, engine, note: GoogleTranslation.NameFor(target));
         Paster.DeliverResult result = Paster.Deliver(
             translated, keepTranscriptOnClipboard: true, PressEnterFor(job), job.PasteTarget);
         switch (result.Outcome) {
@@ -1828,81 +1814,6 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
                 break;
         }
         CompleteJobPill(job);
-    }
-
-    /// <summary>
-    /// ChatGPT web translation when it is turned on. Null when it is off or failed, so the
-    /// caller falls back to OpenAI / Google Translate. A signed-out ChatGPT opens its window.
-    /// </summary>
-    private async Task<string?> TryChatGptTranslateAsync(string text, string target, bool formatted,
-        CancellationToken cancel, Action<ChatGPTWebController?>? waiting = null) {
-        if (!_settings.TranslateWithChatGpt) {
-            return null;
-        }
-        var web = TranslateWeb;
-        var started = DateTime.UtcNow;
-        Log.Write("translate: sending " + text.Length + " chars to ChatGPT (to " + target + (formatted ? ", formatted" : "") + ")");
-        waiting?.Invoke(web);
-        try {
-            string result = await ChatGptTranslation.TranslateAsync(web, text, target, formatted, cancel);
-            Log.Write("translate: ChatGPT replied in " + (int)(DateTime.UtcNow - started).TotalMilliseconds
-                + " ms (" + result.Length + " chars)");
-            return result;
-        } catch (OperationCanceledException) when (cancel.IsCancellationRequested) {
-            throw;
-        } catch (Exception ex) {
-            Log.Write("translate: ChatGPT failed (" + ex.Message + "), falling back to " + ClassicTranslationEngine);
-            if (cancel.IsCancellationRequested) {
-                throw new OperationCanceledException(cancel);
-            }
-            if (ex is DriverException { Kind: DriverFailure.LoggedOut }) {
-                web.ShowLoginWindow();
-                JobNotice(Loc.F("ChatGPT is signed out — log in in the window that opened. Translated with {0} meanwhile.",
-                    ClassicTranslationEngine), OverlayKind.Warning);
-            }
-            return null;
-        } finally {
-            waiting?.Invoke(null);
-        }
-    }
-
-    private string ClassicTranslationEngine =>
-        OpenAiTranslation.ResolveKey(_settings).Length > 0 ? "OpenAI" : "Google Translate";
-
-    /// <summary>ChatGPT window that only translates (its own page, the ChatGPT login), created on first use.</summary>
-    private ChatGPTWebController TranslateWeb => _translateWeb ??= new ChatGPTWebController(ChatSite.ChatGpt);
-
-    /// <summary>Loads the translation window a little after launch so the first translation doesn't wait for it.</summary>
-    private async Task WarmupTranslateWindowAsync() {
-        if (!_settings.TranslateWithChatGpt
-            || (_settings.TranslateChord.IsEmpty && _settings.TranslateSelectionChord.IsEmpty)) {
-            return;
-        }
-        // Let the transcription and cleaning windows start first.
-        await Task.Delay(TimeSpan.FromSeconds(8));
-        await WarmupSideWindowAsync(TranslateWeb, "translate",
-            Loc.T("Log in to ChatGPT (translation) from the tray menu."), () => true);
-    }
-
-    private async Task<string> TranslateAsync(string transcript, string target) {
-        string apiKey = OpenAiTranslation.ResolveKey(_settings);
-        if (apiKey.Length > 0) {
-            Log.Write("translate: sending " + transcript.Length + " chars to OpenAI (to " + target + ")");
-            var started = DateTime.UtcNow;
-            try {
-                string result = (await OpenAiTranslation.TranslateAsync(
-                    transcript, target, apiKey, _settings.OpenAiTranslationModel)).Trim();
-                Log.Write("translate: OpenAI replied in " + (int)(DateTime.UtcNow - started).TotalMilliseconds + " ms");
-                if (result.Length > 0) {
-                    return result;
-                }
-                Log.Write("translate: OpenAI returned nothing, falling back to Google Translate");
-            } catch (Exception ex) {
-                Log.Write("translate: OpenAI failed (" + ex.Message + "), falling back to Google Translate");
-            }
-        }
-        Log.Write("translate: sending " + transcript.Length + " chars to Google Translate (to " + target + ")");
-        return (await GoogleTranslation.TranslateAsync(transcript, target)).Trim();
     }
 
     // ------------------------------------------------------------------
@@ -1930,6 +1841,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         }
         using var cts = new CancellationTokenSource();
         _selectionTranslateCts = cts;
+        TranslationProvider provider = _settings.TranslationProvider;
         try {
             // Copy once the shortcut's modifiers are up: with Shift still held the app would
             // get Ctrl+Shift+C (DevTools in browsers) instead of Ctrl+C.
@@ -1951,41 +1863,13 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             string target = _settings.TranslateSelectionTargetLanguage;
             string title = Loc.F("Translation → {0}", GoogleTranslation.NameFor(target));
             Log.Write("translate-selection: " + selected.Length + " chars to " + target);
-            if (_settings.TranslateWithChatGpt) {
-                // ChatGPT translates and lays the result out (points on their own lines, headings,
-                // bold); the popup renders that Markdown the way ChatGPT's own page shows it.
-                StatusOverlay.ShowWorking(WorkStage.Translating, "ChatGPT", cap: 0.94f, restart: true);
-                string? formatted = await TryChatGptTranslateAsync(selected, target, formatted: true, cts.Token);
-                if (cts.IsCancellationRequested) {
-                    return;
-                }
-                if (formatted != null) {
-                    // Dictation may have started meanwhile; its HUD owns the overlay then.
-                    if (!RecorderCapturing) {
-                        StatusOverlay.CompleteWorking();
-                    }
-                    Log.Write("translate-selection: showing ChatGPT's " + formatted.Length + " chars");
-                    RecordHistory(null, "translate-selection", selected, MarkdownRtf.ToPlainText(formatted), "ChatGPT",
-                        note: GoogleTranslation.NameFor(target));
-                    Sounds.Pasted();
-                    var web = TranslateWeb;
-                    AskReplyForm.ShowReply(
-                        new AskReplyContent("ChatGPT", selected, formatted, null, 0, [],
-                            Loc.T("Use Copy text to copy the translation."),
-                            Title: title,
-                            Markdown: true),
-                        () => {
-                            web.ShowLoginWindow();
-                            NotifyUi();
-                        });
-                    return;
-                }
-            }
-
-            string engine = ClassicTranslationEngine;
-            StatusOverlay.ShowWorking(WorkStage.Translating, engine, cap: 0.94f, restart: !_settings.TranslateWithChatGpt);
-            string translated = await LayoutPreservingTranslation.TranslateAsync(
-                selected, pieces => TranslatePiecesAsync(pieces, target));
+            string engine = ApiTranslation.Name(provider);
+            StatusOverlay.ShowWorking(WorkStage.Translating, engine, cap: 0.94f, restart: true);
+            string translated = await LayoutPreservingTranslation.TranslateAsync(selected, pieces =>
+                provider == TranslationProvider.GoogleTranslate
+                    ? GoogleTranslation.TranslatePiecesAsync(pieces, target).WaitAsync(cts.Token)
+                    : ApiTranslation.TranslatePiecesAsync(provider, pieces, target,
+                        ApiTranslation.ResolveKey(_settings, provider), cts.Token));
             if (cts.IsCancellationRequested) {
                 return;
             }
@@ -2011,26 +1895,10 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
                 StatusOverlay.HideWorking();
             }
             Sounds.Error();
-            ShowBalloon(Loc.T("Translation failed — check your internet connection and try again."), OverlayKind.Error);
+            ShowBalloon(ApiTranslation.ErrorFor(ex, provider), OverlayKind.Error);
         } finally {
             _selectionTranslateCts = null;
         }
-    }
-
-    /// <summary>OpenAI when a key is set (falls back to Google Translate on failure), else Google Translate.</summary>
-    private async Task<IReadOnlyList<string>> TranslatePiecesAsync(IReadOnlyList<string> pieces, string target) {
-        string apiKey = OpenAiTranslation.ResolveKey(_settings);
-        if (apiKey.Length > 0) {
-            Log.Write("translate-selection: sending " + pieces.Count + " piece(s) to OpenAI");
-            try {
-                return await OpenAiTranslation.TranslatePiecesAsync(
-                    pieces, target, apiKey, _settings.OpenAiTranslationModel);
-            } catch (Exception ex) {
-                Log.Write("translate-selection: OpenAI failed (" + ex.Message + "), falling back to Google Translate");
-            }
-        }
-        Log.Write("translate-selection: sending " + pieces.Count + " piece(s) to Google Translate");
-        return await GoogleTranslation.TranslatePiecesAsync(pieces, target);
     }
 
     /// <summary>
@@ -3611,7 +3479,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
                     ? Loc.T("Click the box, then press one to three keys together (for example Ctrl+Shift+T). Press the shortcut to start, speak, and press it again to stop.")
                     : Loc.T("Click the box, then press one to three keys together (for example Ctrl+Shift+T). Hold them and speak."))
                     + " " + Loc.F("EchoType transcribes with the selected model, translates the text to {0} with {1}, and pastes it. Change the language from Translate speech to. Clear removes the shortcut.",
-                        language, _settings.TranslateWithChatGpt ? "ChatGPT" : ClassicTranslationEngine));
+                        language, ApiTranslation.Name(_settings.TranslationProvider)));
             if (form.ShowDialog() == DialogResult.OK) {
                 ApplyTranslateChord(form.Chord);
             }
@@ -4110,7 +3978,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     bool IAppWindowHost.AskWindowVisible => AskWeb.IsLoginWindowVisible;
     void IAppWindowHost.SetAskModel(TranscriptionProvider provider) => SetAskModel(provider);
     void IAppWindowHost.ToggleAskWindow() => ToggleAskWindow();
-    void IAppWindowHost.EditOpenAiKey() => EditOpenAiKey();
+    void IAppWindowHost.EditTranslationKey(TranslationProvider provider) => EditTranslationKey(provider);
 
     void IAppWindowHost.EditWordReplacements() => EditWordReplacements();
     void IAppWindowHost.EditTextShortcuts() => EditTextShortcuts();
@@ -4379,7 +4247,6 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         _web.Dispose();
         _cleanWeb?.Dispose();
         _askWeb?.Dispose();
-        _translateWeb?.Dispose();
         foreach (ChatGPTWebController modelWindow in _modelWindows.Values) {
             modelWindow.Dispose();
         }

@@ -4,10 +4,7 @@ using GTranslate.Translators;
 namespace EchoType.Translation;
 
 /// <summary>
-/// Free Google Translate (no API key) through the GTranslate package. Used by the
-/// Translate shortcut when no OpenAI API key is set (or the OpenAI call fails): the
-/// model page only transcribes, and the translation runs here over plain HTTP —
-/// much faster than waiting for a ChatGPT/Gemini reply.
+/// Free Google Translate (no API key) through GTranslate, available as a translation provider.
 /// </summary>
 internal static class GoogleTranslation {
 

@@ -2,21 +2,22 @@ using EchoType.Translation;
 
 namespace EchoType.Ui;
 
-/// <summary>Enter, test or clear the OpenAI API key the Translate shortcut uses.</summary>
-internal sealed class OpenAiKeyForm : Form {
+/// <summary>Enter, test or clear a translation provider API key.</summary>
+internal sealed class TranslationKeyForm : Form {
 
     private readonly TextBox _keyBox;
     private readonly Label _status;
     private readonly Button _test;
-    private readonly string? _model;
+    private readonly TranslationProvider _provider;
 
     public string Result { get; private set; }
 
-    public OpenAiKeyForm(string apiKey, string? model) {
+    public TranslationKeyForm(TranslationProvider provider, string apiKey) {
         Result = apiKey;
-        _model = model;
+        _provider = provider;
+        string name = ApiTranslation.Name(provider);
 
-        Text = Loc.T("OpenAI API key (translation)");
+        Text = Loc.F("{0} API key (translation)", name);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -37,16 +38,13 @@ internal sealed class OpenAiKeyForm : Form {
         layout.Controls.Add(new Label {
             AutoSize = true,
             MaximumSize = new Size(520, 0),
-            Text = Loc.F("With a key, the Translate shortcut uses OpenAI ({0}), which also translates the English terms inside Arabic speech (and the other way round). "
-                + "If the OpenAI call fails, Google Translate is used instead. Leave empty to use Google Translate only.",
-                string.IsNullOrWhiteSpace(model) ? OpenAiTranslation.DefaultModel : model),
+            Text = Loc.F("Enter your {0} API key, then choose {0} as the translation provider.", name),
             Margin = new Padding(0, 0, 0, 8),
         });
         _keyBox = new TextBox {
             Width = 520,
             UseSystemPasswordChar = true,
             Text = apiKey,
-            PlaceholderText = "sk-…",
         };
         layout.Controls.Add(_keyBox);
         var show = new CheckBox { Text = Loc.T("Show key"), AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
@@ -108,7 +106,12 @@ internal sealed class OpenAiKeyForm : Form {
         _status.ForeColor = SystemColors.GrayText;
         _status.Text = Loc.T("Testing…");
         var started = DateTime.UtcNow;
-        string? error = await OpenAiTranslation.TestKeyAsync(key, _model);
+        string? error = null;
+        try {
+            await ApiTranslation.TranslateAsync(_provider, "مرحبا", "en", key, CancellationToken.None);
+        } catch (Exception ex) {
+            error = ApiTranslation.ErrorFor(ex, _provider);
+        }
         if (IsDisposed) {
             return;
         }
@@ -118,7 +121,7 @@ internal sealed class OpenAiKeyForm : Form {
             _status.Text = Loc.F("The key works ({0} ms).", (int)(DateTime.UtcNow - started).TotalMilliseconds);
         } else {
             _status.ForeColor = Color.Firebrick;
-            _status.Text = Loc.T("The key did not work: ") + error;
+            _status.Text = error;
         }
     }
 }

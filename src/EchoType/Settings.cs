@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using EchoType.Hotkey;
+using EchoType.Translation;
 
 namespace EchoType;
 
@@ -144,7 +146,7 @@ internal sealed class Settings {
 
     /// <summary>
     /// One to three keys (e.g. Ctrl+Shift+T) that transcribe with the selected model, then
-    /// translate the transcript with OpenAI (when a key is set) or Google Translate and paste it.
+    /// translate the transcript with the selected translation provider and paste it.
     /// Empty falls back to <see cref="TranslateVk"/>.
     /// </summary>
     [JsonPropertyName("translateVks")]
@@ -267,26 +269,19 @@ internal sealed class Settings {
     [JsonPropertyName("translateSelectionTargetLanguage")]
     public string TranslateSelectionTargetLanguage { get; set; } = "";
 
-    /// <summary>
-    /// OpenAI API key for the Translate shortcut. When set (here or in the OPENAI_API_KEY
-    /// environment variable) translation goes through OpenAI, which handles mixed-language
-    /// text; Google Translate stays the fallback. Empty = Google Translate only.
-    /// </summary>
-    [JsonPropertyName("openAiApiKey")]
-    public string OpenAiApiKey { get; set; } = "";
+    [JsonPropertyName("groqApiKey")]
+    public string GroqApiKey { get; set; } = "";
 
-    /// <summary>OpenAI model used for translation. Empty = <c>gpt-4o-mini</c>.</summary>
-    [JsonPropertyName("openAiTranslationModel")]
-    public string OpenAiTranslationModel { get; set; } = "";
+    [JsonPropertyName("geminiApiKey")]
+    public string GeminiApiKey { get; set; } = "";
 
-    /// <summary>
-    /// True (default): both Translate shortcuts send the text to ChatGPT web (its own hidden
-    /// window, your ChatGPT login) and use its reply; the Translate selection popup shows it
-    /// formatted the way ChatGPT lays it out. OpenAI / Google Translate are the fallback.
-    /// False: OpenAI (with a key) or Google Translate only.
-    /// </summary>
-    [JsonPropertyName("translateWithChatGpt")]
-    public bool TranslateWithChatGpt { get; set; } = true;
+    [JsonPropertyName("translationProvider")]
+    public string? TranslationProviderName { get; set; }
+
+    [JsonIgnore]
+    public TranslationProvider TranslationProvider =>
+        Enum.TryParse(TranslationProviderName, ignoreCase: true, out TranslationProvider provider)
+        && Enum.IsDefined(provider) ? provider : TranslationProvider.Groq;
 
     /// <summary>
     /// Interface language: "en", "ar", or empty to follow the Windows display language.
@@ -502,9 +497,9 @@ internal sealed class Settings {
             loaded.SkippedUpdateVersion ??= "";
             loaded.HistoryLimit = Math.Clamp(loaded.HistoryLimit, 10, 5000);
             loaded.SetupCompleted ??= true; // existing install from before the wizard
-            loaded.OpenAiApiKey ??= "";
+            loaded.GroqApiKey ??= "";
+            loaded.GeminiApiKey ??= "";
             loaded.ProgressPillHideMs = Math.Clamp(loaded.ProgressPillHideMs, 0, 600_000);
-            loaded.OpenAiTranslationModel ??= "";
             loaded.WordReplacements ??= [];
             loaded.TextShortcuts ??= [];
             loaded.TextShortcuts.RemoveAll(s => s == null);
@@ -570,15 +565,12 @@ internal sealed class Settings {
         return true;
     }
 
-    /// <summary>This configuration as JSON for sharing: the OpenAI API key is left out.</summary>
+    /// <summary>This configuration as JSON for sharing, excluding translation credentials.</summary>
     public string ToShareableJson() {
-        string key = OpenAiApiKey;
-        try {
-            OpenAiApiKey = "";
-            return JsonSerializer.Serialize(this, JsonOptions);
-        } finally {
-            OpenAiApiKey = key;
-        }
+        var shareable = (JsonObject)JsonSerializer.SerializeToNode(this, JsonOptions)!;
+        shareable.Remove("groqApiKey");
+        shareable.Remove("geminiApiKey");
+        return shareable.ToJsonString(JsonOptions);
     }
 
     /// <summary>Parses an exported configuration; null when the text isn't one.</summary>

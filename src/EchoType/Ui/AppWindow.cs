@@ -43,7 +43,7 @@ internal interface IAppWindowHost {
     bool AskWindowVisible { get; }
     void SetAskModel(TranscriptionProvider provider);
     void ToggleAskWindow();
-    void EditOpenAiKey();
+    void EditTranslationKey(TranslationProvider provider);
     void EditWordReplacements();
     void EditTextShortcuts();
     void SetTextShortcutsEnabled(bool value);
@@ -102,11 +102,8 @@ internal interface IAppWindowHost {
     void SetCheckForUpdates(bool value);
     void SetRemoteSelectors(bool value);
     // Advanced options and settings transfer
-    void SetTranslateWithChatGpt(bool value);
-    void ToggleTranslateWindow();
-    bool TranslateWindowVisible { get; }
+    void SetTranslationProvider(TranslationProvider provider);
     void SetProgressPillHideMs(int ms);
-    void SetOpenAiTranslationModel(string model);
     void OpenConfigFolder();
     void OpenSoundsFolder();
     void ExportSettings();
@@ -140,7 +137,7 @@ internal sealed class AppWindow : Form {
     private static readonly (string Id, string Title)[] HealthIds = [
         ("mic", "Microphone"), ("webview", "WebView2 runtime"),
         ("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("claude", "Claude"),
-        ("clean", "Cleaning model"), ("ask", "Ask model"), ("translate", "ChatGPT (translation)"),
+        ("clean", "Cleaning model"), ("ask", "Ask model"),
     ];
 
     private static int _lastPage;
@@ -170,8 +167,9 @@ internal sealed class AppWindow : Form {
     private readonly HudHotkeyRow _addWordKey;
     private readonly ComboBox _translateLanguage;
     private readonly ComboBox _translateSelectionLanguage;
-    private readonly HudSettingRow _openAiRow;
-    private readonly HudButton _openAiButton;
+    private readonly ComboBox _translationProvider;
+    private readonly HudButton _groqKeyButton;
+    private readonly HudButton _geminiKeyButton;
     private readonly HudHotkeyRow _chatgptKey;
     private readonly HudHotkeyRow _geminiKey;
     private readonly HudHotkeyRow _claudeKey;
@@ -200,8 +198,6 @@ internal sealed class AppWindow : Form {
     private readonly HudHotkeyRow _paletteKey;
     private readonly HudToggleRow _voicePrefixToggle;
     private readonly HudCommandList _allShortcuts;
-    private readonly HudToggleRow _chatGptTranslateToggle;
-    private readonly HudButton _translateWindowButton;
     private readonly HudSettingRow _updateRow;
     private readonly HudButton _updateButton;
     private readonly HudSettingRow _skipUpdateRow;
@@ -209,7 +205,6 @@ internal sealed class AppWindow : Form {
     private readonly HudToggleRow _remoteSelectorsToggle;
     private readonly HudToggleRow _failoverToggle;
     private readonly NumericUpDown _pillMs;
-    private readonly TextBox _openAiModel;
     private readonly TextBox _search;
     private readonly ListBox _searchResults;
     private readonly List<SearchEntry> _searchIndex = [];
@@ -385,15 +380,22 @@ internal sealed class AppWindow : Form {
         _translateSelectionKey.MultiKey = true;
         _translateSelectionLanguage = MakeLanguageCombo(code => _host.SetTranslateSelectionLanguage(code));
         AddRow(translateCard, Loc.T("Translate selection to"), null, _translateSelectionLanguage, 220, heightDip: 0);
-        _chatGptTranslateToggle = AddToggle(translateCard, Loc.T("Translate with ChatGPT"),
-            Loc.T("Uses chatgpt.com with your login. Off: OpenAI (with a key) or Google Translate."),
-            toggle => _host.SetTranslateWithChatGpt(toggle.Checked));
-        _translateWindowButton = MakeButton(Loc.T("Open window"), HudButton.Kind.Ghost);
-        _translateWindowButton.Click += (_, _) => _host.ToggleTranslateWindow();
-        AddRow(translateCard, Loc.T("ChatGPT translation window"), Loc.T("Sign in, or see the translation conversation."), _translateWindowButton, 200);
-        _openAiButton = MakeButton(Loc.T("Add key…"), HudButton.Kind.Ghost);
-        _openAiButton.Click += (_, _) => _host.EditOpenAiKey();
-        _openAiRow = AddRow(translateCard, Loc.T("OpenAI API key"), null, _openAiButton, 200);
+        _translationProvider = MakeTranslateCombo();
+        foreach (TranslationProvider provider in Enum.GetValues<TranslationProvider>()) {
+            _translationProvider.Items.Add(ApiTranslation.Name(provider));
+        }
+        _translationProvider.SelectedIndexChanged += (_, _) => {
+            if (!_syncing && _translationProvider.SelectedIndex >= 0) {
+                _host.SetTranslationProvider((TranslationProvider)_translationProvider.SelectedIndex);
+            }
+        };
+        AddRow(translateCard, Loc.T("Translation provider"), null, _translationProvider, 220, heightDip: 0);
+        _groqKeyButton = MakeButton(Loc.T("Add key…"), HudButton.Kind.Ghost);
+        _groqKeyButton.Click += (_, _) => _host.EditTranslationKey(TranslationProvider.Groq);
+        AddRow(translateCard, Loc.T("Groq API key"), null, _groqKeyButton, 200);
+        _geminiKeyButton = MakeButton(Loc.T("Add key…"), HudButton.Kind.Ghost);
+        _geminiKeyButton.Click += (_, _) => _host.EditTranslationKey(TranslationProvider.Gemini);
+        AddRow(translateCard, Loc.T("Gemini API key"), null, _geminiKeyButton, 200);
 
         // ── Shortcuts ─────────────────────────────────────────
         var shortcuts = AddPage(GlyphKeyboard, Loc.T("Shortcuts"), Loc.T("Keys that switch models and open windows."));
@@ -543,21 +545,6 @@ internal sealed class AppWindow : Form {
         _pillMs = MakeNumber(0, 600_000, 100, value => _host.SetProgressPillHideMs(value));
         AddRow(advancedCard, Loc.T("Progress pill time (ms)"),
             Loc.T("How long the Translate selection pill stays up. 0 keeps it until the work ends."), _pillMs, 120, heightDip: 0);
-        _openAiModel = new TextBox {
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = HudTheme.Surface,
-            ForeColor = HudTheme.Ink,
-            Font = HudTheme.BodyText,
-            PlaceholderText = "gpt-4o-mini",
-        };
-        _openAiModel.Leave += (_, _) => _host.SetOpenAiTranslationModel(_openAiModel.Text);
-        _openAiModel.KeyDown += (_, e) => {
-            if (e.KeyCode == Keys.Enter) {
-                _host.SetOpenAiTranslationModel(_openAiModel.Text);
-                e.SuppressKeyPress = true;
-            }
-        };
-        AddRow(advancedCard, Loc.T("OpenAI translation model"), Loc.T("Used only with an OpenAI API key."), _openAiModel, 200, heightDip: 0);
         var sounds = MakeButton(Loc.T("Open folder"), HudButton.Kind.Ghost);
         sounds.Click += (_, _) => _host.OpenSoundsFolder();
         AddRow(advancedCard, Loc.T("Custom sounds"), Loc.T("Put start.wav and done.wav here, then restart EchoType."), sounds, 160);
@@ -756,8 +743,7 @@ internal sealed class AppWindow : Form {
             _historyToggle.SetSilent(s.HistoryEnabled);
             SetNumberSilent(_historyLimit, s.HistoryLimit);
             _voicePrefixToggle.SetSilent(s.VoicePrefixes);
-            _chatGptTranslateToggle.SetSilent(s.TranslateWithChatGpt);
-            _translateWindowButton.Text = Loc.T(_host.TranslateWindowVisible ? "Close window" : "Open window");
+            _translationProvider.SelectedIndex = (int)s.TranslationProvider;
             _updatesToggle.SetSilent(s.CheckForUpdates);
             _remoteSelectorsToggle.SetSilent(s.RemoteSelectors);
             _failoverToggle.SetSilent(s.AutoFailover);
@@ -767,9 +753,6 @@ internal sealed class AppWindow : Form {
             _updateButton.Enabled = !_host.UpdateBusy;
             SetCollapsed(_skipUpdateRow, !_host.UpdateAvailable, relayout: false);
             SetNumberSilent(_pillMs, s.ProgressPillHideMs);
-            if (!_openAiModel.Focused) {
-                _openAiModel.Text = s.OpenAiTranslationModel;
-            }
             if (_capturing != _pasteLastKey) {
                 _pasteLastKey.Value = HotkeyNames.For(s.PasteLastChord);
             }
@@ -797,10 +780,8 @@ internal sealed class AppWindow : Form {
             }
             _translateLanguage.SelectedIndex = IndexOfLanguage(_translateLanguage, s.TranslateTargetLanguage);
             _translateSelectionLanguage.SelectedIndex = IndexOfLanguage(_translateSelectionLanguage, s.TranslateSelectionTargetLanguage);
-            bool hasKey = !string.IsNullOrWhiteSpace(s.OpenAiApiKey);
-            _openAiRow.Description = Loc.T(hasKey ? "Set — translating with OpenAI." : "Not set — translating with Google.");
-            _openAiButton.Text = Loc.T(hasKey ? "Change…" : "Add key…");
-            _openAiRow.Invalidate();
+            _groqKeyButton.Text = Loc.T(ApiTranslation.ConfiguredKey(s, TranslationProvider.Groq).Length > 0 ? "Change…" : "Add key…");
+            _geminiKeyButton.Text = Loc.T(ApiTranslation.ConfiguredKey(s, TranslationProvider.Gemini).Length > 0 ? "Change…" : "Add key…");
             _chatgptKey.Value = HotkeyLabel(s.ChatGptSwitchVk);
             _geminiKey.Value = HotkeyLabel(s.GeminiSwitchVk);
             _claudeKey.Value = HotkeyLabel(s.ClaudeSwitchVk);
@@ -1371,7 +1352,7 @@ internal sealed class AppWindow : Form {
         }
     }
 
-    private ComboBox MakeLanguageCombo(Action<string> onPick) {
+    private ComboBox MakeTranslateCombo() {
         var combo = new ComboBox {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Standard,
@@ -1383,7 +1364,12 @@ internal sealed class AppWindow : Form {
             Font = HudTheme.BodyText,
             RightToLeft = Loc.Rtl ? RightToLeft.Yes : RightToLeft.No,
         };
-        combo.DrawItem += OnLanguageDrawItem;
+        combo.DrawItem += OnTranslateComboDrawItem;
+        return combo;
+    }
+
+    private ComboBox MakeLanguageCombo(Action<string> onPick) {
+        var combo = MakeTranslateCombo();
         foreach (var (code, name) in GoogleTranslation.Languages) {
             combo.Items.Add(new LanguageItem(code, name));
         }
@@ -1395,7 +1381,7 @@ internal sealed class AppWindow : Form {
         return combo;
     }
 
-    private void OnLanguageDrawItem(object? sender, DrawItemEventArgs e) {
+    private void OnTranslateComboDrawItem(object? sender, DrawItemEventArgs e) {
         if (e.Index < 0 || sender is not ComboBox combo) {
             return;
         }

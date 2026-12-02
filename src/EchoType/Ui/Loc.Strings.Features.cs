@@ -111,7 +111,6 @@ internal static partial class Loc {
         ["Ready · transcribing your dictation"] = "جاهز · يفرّغ إملاءك",
         ["{0} (cleaning)"] = "{0} (التنظيف)",
         ["{0} (Ask model)"] = "{0} (نموذج السؤال)",
-        ["ChatGPT (translation)"] = "ChatGPT (الترجمة)",
         ["Cleaning model"] = "نموذج التنظيف",
         ["Not loaded yet."] = "لم يُحمَّل بعد.",
         ["Open"] = "فتح",
@@ -192,7 +191,7 @@ internal static partial class Loc {
         ["Import settings"] = "استيراد الإعدادات",
         ["Merge a file exported on another PC or shared by a friend."] = "دمج ملف صُدِّر من جهاز آخر أو شاركه صديق.",
         ["EchoType settings"] = "إعدادات EchoType",
-        ["Settings exported. Your OpenAI API key was left out."] = "تم تصدير الإعدادات. لم يُضمَّن مفتاح OpenAI API.",
+        ["Settings exported. Your translation API keys were left out."] = "تم تصدير الإعدادات دون مفاتيح API الخاصة بالترجمة.",
         ["Couldn't export the settings."] = "تعذّر تصدير الإعدادات.",
         ["Wait until dictation finishes before importing."] = "انتظر حتى ينتهي الإملاء قبل الاستيراد.",
         ["All files"] = "كل الملفات",
@@ -204,9 +203,6 @@ internal static partial class Loc {
         ["{0} commands, {1} word fixes, {2} text shortcuts, {3} workspace modes, {4} app profiles"] = "{0} أوامر، {1} تصحيحات كلمات، {2} اختصارات نص، {3} أوضاع مساحة عمل، {4} ملفات تطبيقات",
 
         // Translate page
-        ["Uses chatgpt.com with your login. Off: OpenAI (with a key) or Google Translate."] = "يستخدم chatgpt.com بحسابك. عند الإيقاف: OpenAI (مع مفتاح) أو ترجمة Google.",
-        ["ChatGPT translation window"] = "نافذة ترجمة ChatGPT",
-        ["Sign in, or see the translation conversation."] = "سجّل الدخول، أو اعرض محادثة الترجمة.",
         ["Close window"] = "إغلاق النافذة",
         ["Open window"] = "فتح النافذة",
 
@@ -215,8 +211,6 @@ internal static partial class Loc {
         ["Options that used to live only in config.json."] = "خيارات كانت موجودة في config.json فقط.",
         ["Progress pill time (ms)"] = "مدة شريط التقدم (مللي ثانية)",
         ["How long the Translate selection pill stays up. 0 keeps it until the work ends."] = "مدة بقاء شريط ترجمة التحديد ظاهرًا. 0 يبقيه حتى ينتهي العمل.",
-        ["OpenAI translation model"] = "نموذج ترجمة OpenAI",
-        ["Used only with an OpenAI API key."] = "يُستخدم فقط مع مفتاح OpenAI API.",
         ["Open folder"] = "فتح المجلد",
         ["Custom sounds"] = "أصوات مخصصة",
         ["Put start.wav and done.wav here, then restart EchoType."] = "ضع start.wav وdone.wav هنا، ثم أعد تشغيل EchoType.",

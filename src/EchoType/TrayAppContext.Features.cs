@@ -74,7 +74,6 @@ internal sealed partial class TrayAppContext {
         foreach (var w in _modelWindows.Values) yield return w;
         if (_cleanWeb != null) yield return _cleanWeb;
         if (_askWeb != null) yield return _askWeb;
-        if (_translateWeb != null) yield return _translateWeb;
     }
 
     // ------------------------------------------------------------------
@@ -324,9 +323,6 @@ internal sealed partial class TrayAppContext {
         if (_settings.AskModelVk != 0 || _settings.VoicePrefixes || !_settings.ActionPaletteChord.IsEmpty) {
             items.Add(WebHealth("ask", Loc.F("{0} (Ask model)", ChatSite.For(_settings.AskProvider).DisplayName), _askWeb));
         }
-        if (_settings.TranslateWithChatGpt && (!_settings.TranslateChord.IsEmpty || !_settings.TranslateSelectionChord.IsEmpty)) {
-            items.Add(WebHealth("translate", Loc.T("ChatGPT (translation)"), _translateWeb));
-        }
         return items;
     }
 
@@ -381,9 +377,6 @@ internal sealed partial class TrayAppContext {
                     ApplyAskSite();
                 }
                 FixSideWeb(AskWeb, ToggleAskWindow);
-                return;
-            case "translate":
-                FixSideWeb(TranslateWeb, () => TranslateWeb.ShowLoginWindow());
                 return;
         }
     }
@@ -595,14 +588,6 @@ internal sealed partial class TrayAppContext {
         Log.Write("settings: progressPillHideMs=" + ms);
     }
 
-    private void SetOpenAiTranslationModel(string model) {
-        model = (model ?? "").Trim();
-        if (_settings.OpenAiTranslationModel == model) return;
-        _settings.OpenAiTranslationModel = model;
-        _settings.Save();
-        Log.Write("settings: openAiTranslationModel=" + (model.Length == 0 ? "(default)" : model));
-    }
-
     private void SetHistoryLimit(int limit) {
         limit = Math.Clamp(limit, 10, 5000);
         if (_settings.HistoryLimit == limit) return;
@@ -613,14 +598,11 @@ internal sealed partial class TrayAppContext {
         Log.Write("settings: historyLimit=" + limit);
     }
 
-    private void SetTranslateWithChatGpt(bool value) {
-        if (_settings.TranslateWithChatGpt == value) return;
-        _settings.TranslateWithChatGpt = value;
+    private void SetTranslationProvider(TranslationProvider provider) {
+        if (_settings.TranslationProvider == provider) return;
+        _settings.TranslationProviderName = provider.ToString();
         _settings.Save();
-        if (_chatGptTranslateItem.Checked != value) {
-            _chatGptTranslateItem.Checked = value;
-        }
-        Log.Write("settings: translateWithChatGpt=" + value);
+        Log.Write("settings: translationProvider=" + provider);
         NotifyUi();
     }
 
@@ -648,7 +630,7 @@ internal sealed partial class TrayAppContext {
         try {
             File.WriteAllText(dialog.FileName, _settings.ToShareableJson());
             Log.Write("settings: exported to " + dialog.FileName);
-            ShowBalloon(Loc.T("Settings exported. Your OpenAI API key was left out."), OverlayKind.Success);
+            ShowBalloon(Loc.T("Settings exported. Your translation API keys were left out."), OverlayKind.Success);
         } catch (Exception ex) {
             Log.Write("settings: export failed: " + ex.Message);
             ShowBalloon(Loc.T("Couldn't export the settings."), OverlayKind.Error);
@@ -768,7 +750,7 @@ internal sealed partial class TrayAppContext {
         if (!string.IsNullOrWhiteSpace(s.AskProviderName)) _settings.AskProviderName = s.AskProviderName;
         if (!string.IsNullOrWhiteSpace(s.TranslateTargetLanguage)) _settings.TranslateTargetLanguage = s.TranslateTargetLanguage;
         if (!string.IsNullOrWhiteSpace(s.TranslateSelectionTargetLanguage)) _settings.TranslateSelectionTargetLanguage = s.TranslateSelectionTargetLanguage;
-        _settings.TranslateWithChatGpt = s.TranslateWithChatGpt;
+        if (!string.IsNullOrWhiteSpace(s.TranslationProviderName)) _settings.TranslationProviderName = s.TranslationProvider.ToString();
         _settings.ShowAskReplyWindow = s.ShowAskReplyWindow;
         _settings.TextShortcutsEnabled = s.TextShortcutsEnabled;
         _settings.VoicePrefixes = s.VoicePrefixes;
@@ -780,7 +762,6 @@ internal sealed partial class TrayAppContext {
         _muteOthersItem.Checked = _settings.MuteOtherAppsWhileDictating;
         _longDictationItem.Checked = _settings.LongDictation;
         _textShortcutsItem.Checked = _settings.TextShortcutsEnabled;
-        _chatGptTranslateItem.Checked = _settings.TranslateWithChatGpt;
     }
 
     // ------------------------------------------------------------------
@@ -804,19 +785,8 @@ internal sealed partial class TrayAppContext {
     void IAppWindowHost.SkipUpdate() => SkipUpdate();
     void IAppWindowHost.SetCheckForUpdates(bool value) => SetCheckForUpdates(value);
     void IAppWindowHost.SetRemoteSelectors(bool value) => SetRemoteSelectors(value);
-    void IAppWindowHost.SetTranslateWithChatGpt(bool value) => SetTranslateWithChatGpt(value);
-    void IAppWindowHost.ToggleTranslateWindow() {
-        var web = TranslateWeb;
-        if (web.IsLoginWindowVisible) {
-            web.HideLoginWindow();
-        } else {
-            web.ShowLoginWindow();
-        }
-        NotifyUi();
-    }
-    bool IAppWindowHost.TranslateWindowVisible => _translateWeb?.IsLoginWindowVisible == true;
+    void IAppWindowHost.SetTranslationProvider(TranslationProvider provider) => SetTranslationProvider(provider);
     void IAppWindowHost.SetProgressPillHideMs(int ms) => SetProgressPillHideMs(ms);
-    void IAppWindowHost.SetOpenAiTranslationModel(string model) => SetOpenAiTranslationModel(model);
     void IAppWindowHost.OpenConfigFolder() => OpenFolder(Settings.Dir);
     void IAppWindowHost.OpenSoundsFolder() => OpenFolder(Path.Combine(Settings.Dir, "Sounds"));
     void IAppWindowHost.ExportSettings() => ExportSettings();
