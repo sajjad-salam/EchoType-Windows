@@ -51,6 +51,7 @@ internal sealed class TextExpander : IDisposable {
     private readonly char[] _chars = new char[8];
     private IntPtr _lastForeground;
     private bool _swallowSpaceUp;
+    private uint? _calculatorEqualsKey;
 
     public bool Start(IEnumerable<TextShortcut> shortcuts, bool enabled) {
         Stop();
@@ -156,7 +157,14 @@ internal sealed class TextExpander : IDisposable {
         bool injected = (kbd.flags & NativeMethods.LLKHF_INJECTED) != 0;
         uint msg = (uint)wParam.ToInt64();
         uint vk = kbd.vkCode;
+        bool calculatorEquals = vk == _calculatorEqualsKey && (!injected
+            || (vk == NativeMethods.VK_PACKET && kbd.scanCode == '='
+                && kbd.dwExtraInfo != NativeMethods.EchoTypeExtraInfo));
         if (msg is NativeMethods.WM_KEYUP or NativeMethods.WM_SYSKEYUP) {
+            if (calculatorEquals) {
+                _calculatorEqualsKey = null;
+                return true;
+            }
             if (!injected && vk == NativeMethods.VK_SPACE && _swallowSpaceUp) {
                 _swallowSpaceUp = false;
                 return true;
@@ -165,6 +173,9 @@ internal sealed class TextExpander : IDisposable {
         }
         if (msg is not (NativeMethods.WM_KEYDOWN or NativeMethods.WM_SYSKEYDOWN)) {
             return false;
+        }
+        if (calculatorEquals) {
+            return true; // Ignore repeats until the equals key is released.
         }
         if (_resetRequested) {
             _resetRequested = false;
@@ -183,7 +194,7 @@ internal sealed class TextExpander : IDisposable {
             // Windows can deliver text from an on-screen keyboard as Unicode packets.
             if (vk == NativeMethods.VK_PACKET && kbd.dwExtraInfo != NativeMethods.EchoTypeExtraInfo) {
                 Interlocked.Increment(ref _inputVersion);
-                RememberCalculatorCharacter((char)kbd.scanCode, foreground);
+                return RememberCalculatorCharacter((char)kbd.scanCode, vk, foreground);
             } else if (vk != NativeMethods.VK_PACKET) {
                 ResetCalculator();
             }
@@ -219,11 +230,10 @@ internal sealed class TextExpander : IDisposable {
             _calculator.Backspace();
             return false;
         }
-        Remember(vk, kbd.scanCode, foreground, ctrl, shortcutsEnabled);
-        return false;
+        return Remember(vk, kbd.scanCode, foreground, ctrl, shortcutsEnabled);
     }
 
-    private void Remember(uint vk, uint scanCode, IntPtr foreground, bool altGr, bool shortcutsEnabled) {
+    private bool Remember(uint vk, uint scanCode, IntPtr foreground, bool altGr, bool shortcutsEnabled) {
         uint thread = NativeMethods.GetWindowThreadProcessId(foreground, out _);
         IntPtr layout = NativeMethods.GetKeyboardLayout(thread);
         Array.Clear(_keyState);
@@ -244,43 +254,51 @@ internal sealed class TextExpander : IDisposable {
             NativeMethods.TOUNICODE_NO_STATE_CHANGE, layout);
         if (count < 0) {
             _calculator.Clear();
-            return; // dead key: composes with the next key
+            return false; // dead key: composes with the next key
         }
         if (count == 0) {
             _length = 0; // arrows, Home, Delete, F-keys… — the caret or text may have changed
             _calculator.Clear();
-            return;
+            return false;
         }
         for (int i = 0; i < count && i < _chars.Length; i++) {
             char c = _chars[i];
-            RememberCalculatorCharacter(c, foreground);
+            if (RememberCalculatorCharacter(c, count == 1 ? vk : null, foreground)) {
+                _length = 0;
+                return true;
+            }
             if (char.IsControl(c)) {
                 _length = 0; // Enter, Tab, Esc
             } else if (shortcutsEnabled) {
                 Append(c);
             }
         }
+        return false;
     }
 
-    private void RememberCalculatorCharacter(char character, IntPtr foreground) {
+    private bool RememberCalculatorCharacter(char character, uint? vk, IntPtr foreground) {
         if (char.IsControl(character)) {
             _calculator.Clear();
-            return;
+            return false;
         }
-        if (character == '=' && foreground != IntPtr.Zero && _calculator.Evaluate() is string result) {
-            _calculator.Clear();
+        if (character == '=' && vk.HasValue && foreground != IntPtr.Zero
+            && _calculator.Evaluate() is string result) {
             int version = Volatile.Read(ref _inputVersion);
             IntPtr focus = FocusedControl();
-            // Let the physical equals sign through. Send its suffix off the hook thread.
-            ThreadPool.QueueUserWorkItem(_ => {
-                if (NativeMethods.GetForegroundWindow() == foreground && FocusedControl() == focus
-                    && Volatile.Read(ref _inputVersion) == version) {
-                    NativeMethods.TypeUnicodeText(result);
+            // Send the equals sign and result together, since Windows can deliver injected
+            // characters before the original key has reached the foreground app.
+            if (ThreadPool.QueueUserWorkItem(_ => {
+                if (NativeMethods.GetForegroundWindow() == foreground && FocusedControl() == focus) {
+                    NativeMethods.TypeUnicodeText(Volatile.Read(ref _inputVersion) == version ? "=" + result : "=");
                 }
-            });
-            return;
+            })) {
+                _calculator.Clear();
+                _calculatorEqualsKey = vk;
+                return true;
+            }
         }
         _calculator.Append(character);
+        return false;
     }
 
     private void ResetCalculator() {
