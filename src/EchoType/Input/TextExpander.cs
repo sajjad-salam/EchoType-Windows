@@ -9,11 +9,12 @@ namespace EchoType.Input;
 /// keyboard hook, translated with the foreground window's keyboard layout) and, when
 /// Space follows a trigger, swallows that Space, erases the trigger with Backspace and
 /// pastes the ordered text/image expansion plus a space through the clipboard.
+/// The same hook tracks typed arithmetic and inserts its result after an equals sign.
 ///
 /// The word is forgotten on anything that may move the caret or change the target:
 /// Enter, Tab, arrows and other non-character keys, Ctrl/Alt/Win shortcuts, mouse
 /// clicks and foreground window changes. Our own windows never expand, so triggers
-/// can be typed into the editor. Injected input (including our own typing) is ignored.
+/// can be typed into the editor. Text shortcuts ignore injected input.
 ///
 /// Both hooks live on a dedicated thread that does nothing but pump their messages.
 /// Windows waits for every low-level hook on every key and mouse move, so hooks on the
@@ -27,7 +28,7 @@ internal sealed class TextExpander : IDisposable {
     private const int BufferSize = 64;
     private sealed record Entry(string Trigger, TextShortcutPart[] Parts);
 
-    /// <summary>When false keys pass through untouched and nothing is remembered.</summary>
+    /// <summary>Enables Space-triggered shortcuts independently of the calculator.</summary>
     public volatile bool Enabled;
 
     private NativeMethods.LowLevelKeyboardProc? _keyProc;
@@ -41,9 +42,11 @@ internal sealed class TextExpander : IDisposable {
     private volatile Entry[] _entries = [];
     /// <summary>Set from the UI thread; the hook thread clears the word on its next key.</summary>
     private volatile bool _resetRequested;
+    private int _inputVersion;
     // Only touched on the hook thread:
     private readonly char[] _buffer = new char[BufferSize];
     private int _length;
+    private readonly InlineCalculator _calculator = new();
     private readonly byte[] _keyState = new byte[256];
     private readonly char[] _chars = new char[8];
     private IntPtr _lastForeground;
@@ -81,6 +84,7 @@ internal sealed class TextExpander : IDisposable {
     }
 
     public void Stop() {
+        Interlocked.Increment(ref _inputVersion);
         if (_hookThread != null) {
             NativeMethods.PostThreadMessageW(_hookThreadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             _hookThread.Join(TimeSpan.FromSeconds(1));
@@ -139,7 +143,8 @@ internal sealed class TextExpander : IDisposable {
         if (nCode >= 0) {
             uint msg = (uint)wParam.ToInt64();
             if (msg is NativeMethods.WM_LBUTTONDOWN or NativeMethods.WM_RBUTTONDOWN or NativeMethods.WM_MBUTTONDOWN) {
-                _length = 0; // the caret may have moved
+                _length = 0;
+                ResetCalculator(); // the caret may have moved
             }
         }
         return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -148,13 +153,11 @@ internal sealed class TextExpander : IDisposable {
     /// <summary>Returns true when the key event should be swallowed.</summary>
     private bool HandleKey(IntPtr wParam, IntPtr lParam) {
         var kbd = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
-        if ((kbd.flags & NativeMethods.LLKHF_INJECTED) != 0) {
-            return false;
-        }
+        bool injected = (kbd.flags & NativeMethods.LLKHF_INJECTED) != 0;
         uint msg = (uint)wParam.ToInt64();
         uint vk = kbd.vkCode;
         if (msg is NativeMethods.WM_KEYUP or NativeMethods.WM_SYSKEYUP) {
-            if (vk == NativeMethods.VK_SPACE && _swallowSpaceUp) {
+            if (!injected && vk == NativeMethods.VK_SPACE && _swallowSpaceUp) {
                 _swallowSpaceUp = false;
                 return true;
             }
@@ -167,29 +170,45 @@ internal sealed class TextExpander : IDisposable {
             _resetRequested = false;
             _length = 0;
         }
-        if (!Enabled || _entries.Length == 0) {
-            _length = 0;
-            return false;
-        }
         IntPtr foreground = NativeMethods.GetForegroundWindow();
         if (foreground != _lastForeground) {
             _lastForeground = foreground;
             _length = 0;
+            ResetCalculator();
         }
         if (IsModifier(vk)) {
             return false;
         }
+        if (injected) {
+            // Windows can deliver text from an on-screen keyboard as Unicode packets.
+            if (vk == NativeMethods.VK_PACKET && kbd.dwExtraInfo != NativeMethods.EchoTypeExtraInfo) {
+                Interlocked.Increment(ref _inputVersion);
+                RememberCalculatorCharacter((char)kbd.scanCode, foreground);
+            } else if (vk != NativeMethods.VK_PACKET) {
+                ResetCalculator();
+            }
+            return false;
+        }
+
+        Interlocked.Increment(ref _inputVersion);
         bool ctrl = IsDown(NativeMethods.VK_CONTROL);
         bool alt = IsDown(NativeMethods.VK_MENU);
         bool win = IsDown(NativeMethods.VK_LWIN) || IsDown(NativeMethods.VK_RWIN);
         // Ctrl+Alt together is AltGr (typing); either one alone, or Win, is a shortcut.
         if (win || ctrl != alt) {
             _length = 0;
+            _calculator.Clear();
             return false;
         }
+        bool shortcutsEnabled = Enabled && _entries.Length > 0;
         if (vk == NativeMethods.VK_SPACE) {
-            bool expanded = !ctrl && TryExpand(foreground);
+            bool expanded = shortcutsEnabled && !ctrl && TryExpand(foreground);
             _length = 0;
+            if (expanded) {
+                _calculator.Clear();
+            } else {
+                _calculator.Append(' ');
+            }
             _swallowSpaceUp = expanded;
             return expanded;
         }
@@ -197,13 +216,14 @@ internal sealed class TextExpander : IDisposable {
             if (_length > 0) {
                 _length--;
             }
+            _calculator.Backspace();
             return false;
         }
-        Remember(vk, kbd.scanCode, foreground, ctrl);
+        Remember(vk, kbd.scanCode, foreground, ctrl, shortcutsEnabled);
         return false;
     }
 
-    private void Remember(uint vk, uint scanCode, IntPtr foreground, bool altGr) {
+    private void Remember(uint vk, uint scanCode, IntPtr foreground, bool altGr, bool shortcutsEnabled) {
         uint thread = NativeMethods.GetWindowThreadProcessId(foreground, out _);
         IntPtr layout = NativeMethods.GetKeyboardLayout(thread);
         Array.Clear(_keyState);
@@ -217,23 +237,62 @@ internal sealed class TextExpander : IDisposable {
         if ((NativeMethods.GetKeyState((int)NativeMethods.VK_CAPITAL) & 1) != 0) {
             _keyState[NativeMethods.VK_CAPITAL] = 0x01;
         }
+        if ((NativeMethods.GetKeyState((int)NativeMethods.VK_NUMLOCK) & 1) != 0) {
+            _keyState[NativeMethods.VK_NUMLOCK] = 0x01;
+        }
         int count = NativeMethods.ToUnicodeEx(vk, scanCode, _keyState, _chars, _chars.Length,
             NativeMethods.TOUNICODE_NO_STATE_CHANGE, layout);
         if (count < 0) {
+            _calculator.Clear();
             return; // dead key: composes with the next key
         }
         if (count == 0) {
             _length = 0; // arrows, Home, Delete, F-keys… — the caret or text may have changed
+            _calculator.Clear();
             return;
         }
         for (int i = 0; i < count && i < _chars.Length; i++) {
             char c = _chars[i];
+            RememberCalculatorCharacter(c, foreground);
             if (char.IsControl(c)) {
                 _length = 0; // Enter, Tab, Esc
-            } else {
+            } else if (shortcutsEnabled) {
                 Append(c);
             }
         }
+    }
+
+    private void RememberCalculatorCharacter(char character, IntPtr foreground) {
+        if (char.IsControl(character)) {
+            _calculator.Clear();
+            return;
+        }
+        if (character == '=' && foreground != IntPtr.Zero && _calculator.Evaluate() is string result) {
+            _calculator.Clear();
+            int version = Volatile.Read(ref _inputVersion);
+            IntPtr focus = FocusedControl();
+            // Let the physical equals sign through. Send its suffix off the hook thread.
+            ThreadPool.QueueUserWorkItem(_ => {
+                if (NativeMethods.GetForegroundWindow() == foreground && FocusedControl() == focus
+                    && Volatile.Read(ref _inputVersion) == version) {
+                    NativeMethods.TypeUnicodeText(result);
+                }
+            });
+            return;
+        }
+        _calculator.Append(character);
+    }
+
+    private void ResetCalculator() {
+        Interlocked.Increment(ref _inputVersion);
+        _calculator.Clear();
+    }
+
+    private static IntPtr FocusedControl() {
+        var info = new NativeMethods.GUITHREADINFO {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.GUITHREADINFO>(),
+        };
+        return NativeMethods.GetGUIThreadInfo(0, ref info) ? info.hwndFocus : IntPtr.Zero;
     }
 
     private void Append(char c) {

@@ -105,6 +105,19 @@ internal static partial class NativeMethods {
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+    public static void TypeUnicodeText(string text) {
+        var inputs = new INPUT[text.Length * 2];
+        for (int i = 0; i < inputs.Length; i++) {
+            inputs[i].type = INPUT_KEYBOARD;
+            inputs[i].U.ki = new KEYBDINPUT {
+                wScan = text[i / 2],
+                dwFlags = KEYEVENTF_UNICODE | (i % 2 == 0 ? 0 : KEYEVENTF_KEYUP),
+                dwExtraInfo = EchoTypeExtraInfo,
+            };
+        }
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
     [DllImport("user32.dll")]
     public static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
 
@@ -149,6 +162,8 @@ internal static partial class NativeMethods {
     public const uint VK_BACK = 0x08;
     public const uint VK_SPACE = 0x20;
     public const uint VK_CAPITAL = 0x14;
+    public const uint VK_NUMLOCK = 0x90;
+    public const uint VK_PACKET = 0xE7;
     public const uint KEYEVENTF_UNICODE = 0x0004;
     /// <summary>ToUnicodeEx flag (Windows 10 1607+): translate without touching dead-key state.</summary>
     public const uint TOUNICODE_NO_STATE_CHANGE = 0x0004;
