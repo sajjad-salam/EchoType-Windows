@@ -144,6 +144,7 @@ internal sealed class AppWindow : Form {
     private static int _lastPage;
 
     private readonly IAppWindowHost _host;
+    private readonly Icon _appIcon = new(typeof(Program), "AppIcon.ico");
     private readonly Panel _sidebar;
     private readonly Panel _header;
     private readonly Panel _scrollHost;
@@ -246,6 +247,7 @@ internal sealed class AppWindow : Form {
         _version = typeof(AppWindow).Assembly.GetName().Version?.ToString(3) ?? "";
 
         Text = "EchoType";
+        Icon = _appIcon;
         // Keep the native Windows frame. It provides reliable close/minimize hit
         // targets, DPI handling, snapping, keyboard access and accessibility.
         FormBorderStyle = FormBorderStyle.Sizable;
@@ -697,6 +699,9 @@ internal sealed class AppWindow : Form {
             _healthTick.Dispose();
         }
         base.Dispose(disposing);
+        if (disposing) {
+            _appIcon.Dispose();
+        }
     }
 
     public void Reveal() {
@@ -808,7 +813,6 @@ internal sealed class AppWindow : Form {
                 c.Normalize();
                 return (c.DisplayName, HotkeyNames.For(c.Chord));
             }).ToList());
-            Icon = TrayIcons.For(_host.Phase, _host.LoggedIn, _host.Online, _host.PageReady);
             _statusCard.Invalidate();
             _sidebar.Invalidate();
             Relayout();

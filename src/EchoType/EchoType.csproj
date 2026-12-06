@@ -9,6 +9,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <RootNamespace>EchoType</RootNamespace>
     <AssemblyName>EchoType</AssemblyName>
+    <ApplicationIcon>Assets\EchoType.ico</ApplicationIcon>
     <Version>0.2.1</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <InvariantGlobalization>false</InvariantGlobalization>
@@ -25,6 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="EchoType.AppIcon.ico" />
     <EmbeddedResource Include="Assets\Sounds\*.wav" LogicalName="EchoType.Sounds.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Fonts\*.ttf" LogicalName="EchoType.Fonts.%(Filename)%(Extension)" />
   </ItemGroup>
