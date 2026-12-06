@@ -62,6 +62,7 @@ internal interface IAppWindowHost {
     void OpenModel(TranscriptionProvider provider);
     void SetToggleRecording(bool toggle);
     void SetMuteOthers(bool value);
+    void SetRecordingSoundsEnabled(bool value);
     void SetLongDictation(bool value);
     void SetTranslateLanguage(string code);
     void SetTranslateSelectionLanguage(string code);
@@ -180,6 +181,7 @@ internal sealed class AppWindow : Form {
     private readonly HudHotkeyRow _claudeWindowKey;
     private readonly HudCommandList _commands;
     private readonly HudToggleRow _muteToggle;
+    private readonly HudToggleRow _recordingSoundsToggle;
     private readonly HudToggleRow _longDictationToggle;
     private readonly HudToggleRow _textShortcutsToggle;
     private readonly HudSettingRow _textShortcutsRow;
@@ -330,6 +332,9 @@ internal sealed class AppWindow : Form {
             }
         };
         AddRow(dictation, Loc.T("Recording mode"), null, _modeSeg, 300);
+        _recordingSoundsToggle = AddToggle(dictation, Loc.T("Recording sounds"),
+            Loc.T("Play chimes when recording starts, is cut off, or its result is ready."),
+            toggle => _host.SetRecordingSoundsEnabled(toggle.Checked));
         _dictationKey = AddHotkey(dictation, Loc.T("Dictation key"), AppShortcut.Dictation, optional: false);
         _dictationKey.MultiKey = true;
         _secondDictationKey = AddHotkey(dictation, Loc.T("Second dictation key"), AppShortcut.SecondDictation);
@@ -732,6 +737,7 @@ internal sealed class AppWindow : Form {
             _askWindowButton.Text = Loc.F(_host.AskWindowVisible ? "Close {0} window" : "Open {0} window", _host.AskModelName);
             _modeSeg.SetSilent(s.ToggleRecording ? 1 : 0);
             _muteToggle.SetSilent(s.MuteOtherAppsWhileDictating);
+            _recordingSoundsToggle.SetSilent(s.RecordingSoundsEnabled);
             _longDictationToggle.SetSilent(s.LongDictation);
             _textShortcutsToggle.SetSilent(s.TextShortcutsEnabled);
             _textShortcutsRow.Description = Loc.F("{0} shortcuts", s.TextShortcuts.Count);

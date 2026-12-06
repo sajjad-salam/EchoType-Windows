@@ -740,6 +740,7 @@ internal sealed partial class TrayAppContext {
 
     private void ImportPreferences(Settings s) {
         _settings.ToggleRecording = s.ToggleRecording;
+        _settings.RecordingSoundsEnabled = s.RecordingSoundsEnabled;
         _settings.PressEnterAfterPaste = s.PressEnterAfterPaste;
         _settings.KeepTranscriptOnClipboard = s.KeepTranscriptOnClipboard;
         _settings.MuteOtherAppsWhileDictating = s.MuteOtherAppsWhileDictating;

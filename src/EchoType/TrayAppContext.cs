@@ -836,7 +836,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         }
         CopyTranscript(transcript);
         if (WorkspaceMode.SendShortcut(mode.Shortcut)) {
-            Sounds.Pasted();
+            PlayRecordingCompletionSound();
             ShowBalloon(Loc.F("{0} — pressed {1}.", mode.Name, mode.Shortcut), OverlayKind.Success);
         } else {
             Log.Write("workspace-mode: SendInput failed");
@@ -1199,7 +1199,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         // Opening the mic is when Windows most often drops the input slider.
         EnsureMicAtFullVolume();
         _engagementFailures = 0;
-        Sounds.Start();
+        if (_settings.RecordingSoundsEnabled) {
+            Sounds.Start();
+        }
         _longPieces.Clear();
         _longEmptyPieces = 0;
         _pieceStartedAt = default; // first piece is timed from key-down, like a normal take
@@ -1708,7 +1710,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         if (_settings.ShowAskReplyWindow) {
             // Popup only: nothing is pasted into the field; copy from the popup's buttons.
             Log.Write(label + ": shown in popup (text " + text.Length + " chars, image " + (image != null) + ")");
-            Sounds.Pasted();
+            PlayRecordingCompletionSound();
             CompleteJobPill(job);
             AskReplyForm.ShowReply(
                 new AskReplyContent(modelName, transcript, text, image, reply.Images.Count, reply.Videos,
@@ -1733,7 +1735,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         }
         Log.Write(label + ": delivered (" + (outcome?.ToString() ?? "popup only") + ", text "
             + text.Length + " chars, image " + (image != null) + ")");
-        Sounds.Pasted();
+        PlayRecordingCompletionSound();
 
         string note = outcome switch {
             Paster.Outcome.Pasted => Loc.T("Pasted into the field you started in. It is also on the clipboard."),
@@ -1805,11 +1807,11 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             case Paster.Outcome.Pasted:
                 // The original transcript was copied first; the translation stays last on the
                 // clipboard so a later Ctrl+V pastes the translation, not the original.
-                Sounds.Pasted();
+                PlayRecordingCompletionSound();
                 break;
             case Paster.Outcome.CopiedToClipboard:
                 Log.Write("translate: no editable field focused, left translation on clipboard");
-                Sounds.Pasted();
+                PlayRecordingCompletionSound();
                 JobNotice(Loc.T("Copied the translation — press Ctrl+V to paste."), OverlayKind.Success);
                 break;
         }
@@ -1922,6 +1924,12 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         }
     }
 
+    private void PlayRecordingCompletionSound() {
+        if (_settings.RecordingSoundsEnabled) {
+            Sounds.Pasted();
+        }
+    }
+
     /// <summary>Pastes <paramref name="text"/> for <paramref name="job"/>; the caller already waited its turn.</summary>
     private void DeliverPasteNow(DictationJob job, string text, string logLabel) {
         RecordHistory(job, logLabel, text, text, _web.Site.DisplayName);
@@ -1929,14 +1937,14 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             text, _settings.KeepTranscriptOnClipboard, PressEnterFor(job), job.PasteTarget);
         switch (result.Outcome) {
             case Paster.Outcome.Pasted:
-                Sounds.Pasted();
+                PlayRecordingCompletionSound();
                 if (result.KeptUserFocus) {
                     JobNotice(Loc.T("Pasted into the original field."), OverlayKind.Success);
                 }
                 break;
             case Paster.Outcome.CopiedToClipboard:
                 Log.Write(logLabel + ": no editable field focused, left on clipboard");
-                Sounds.Pasted();
+                PlayRecordingCompletionSound();
                 JobNotice(Loc.T("Copied to clipboard — press Ctrl+V to paste."), OverlayKind.Success);
                 break;
         }
@@ -1958,13 +1966,13 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             reply, keepTranscriptOnClipboard: true, PressEnterFor(job), job.PasteTarget);
         switch (result.Outcome) {
             case Paster.Outcome.Pasted:
-                Sounds.Pasted();
+                PlayRecordingCompletionSound();
                 Paster.CopyLater(transcript);
                 JobNotice(Loc.T("Pasted the reply. Transcript copied to clipboard."), OverlayKind.Success);
                 break;
             case Paster.Outcome.CopiedToClipboard:
                 Log.Write(logLabel + ": no editable field focused, left reply on clipboard");
-                Sounds.Pasted();
+                PlayRecordingCompletionSound();
                 JobNotice(Loc.T("Copied the reply — press Ctrl+V to paste."), OverlayKind.Success);
                 break;
         }
@@ -2004,13 +2012,13 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             Paster.DeliverResult result = Paster.DeliverImage(image, PressEnterFor(job), job.PasteTarget);
             switch (result.Outcome) {
                 case Paster.Outcome.Pasted:
-                    Sounds.Pasted();
+                    PlayRecordingCompletionSound();
                     JobNotice(Loc.T("Pasted image. Transcript copied to clipboard."), OverlayKind.Success);
                     CompleteJobPill(job);
                     return true;
                 case Paster.Outcome.CopiedToClipboard:
                     Log.Write(logLabel + ": no editable field focused, left image on clipboard");
-                    Sounds.Pasted();
+                    PlayRecordingCompletionSound();
                     JobNotice(Loc.T("Copied image. Transcript copied to clipboard."), OverlayKind.Success);
                     CompleteJobPill(job);
                     return true;
@@ -2808,7 +2816,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         }
 
         Log.Write("dictation: recording cut off (" + reason + ")");
-        Sounds.RecordingStopped();
+        if (_settings.RecordingSoundsEnabled) {
+            Sounds.RecordingStopped();
+        }
         ShowBalloon(
             Loc.F("{0} ended the audio. Only what you already said will be transcribed.", _web.Site.DisplayName),
             OverlayKind.Warning,
@@ -2947,7 +2957,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             return;
         }
         Log.Write("dictation: long dictation restarted" + (lease != null ? " on the standby page" : ""));
-        Sounds.Start();
+        if (_settings.RecordingSoundsEnabled) {
+            Sounds.Start();
+        }
         StartListenWatch(session);
     }
 
@@ -3040,7 +3052,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
 
     /// <summary>Long dictation couldn't go on while the key is still held: say so and paste what was collected.</summary>
     private async Task FinishLongDictationEarlyAsync(int session) {
-        Sounds.RecordingStopped();
+        if (_settings.RecordingSoundsEnabled) {
+            Sounds.RecordingStopped();
+        }
         ShowBalloon(
             Loc.F("{0} ended the audio. Only what you already said will be transcribed.", _web.Site.DisplayName),
             OverlayKind.Warning,
@@ -3995,6 +4009,12 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     void IAppWindowHost.Quit() => ExitThread();
 
     void IAppWindowHost.SetMuteOthers(bool value) => SetMuteOthers(value);
+    void IAppWindowHost.SetRecordingSoundsEnabled(bool value) {
+        _settings.RecordingSoundsEnabled = value;
+        _settings.Save();
+        NotifyUi();
+    }
+
     void IAppWindowHost.SetLongDictation(bool value) => SetLongDictation(value);
     void IAppWindowHost.SetTranslateLanguage(string code) => SetTranslateLanguage(code);
     void IAppWindowHost.SetTranslateSelectionLanguage(string code) => SetTranslateSelectionLanguage(code);

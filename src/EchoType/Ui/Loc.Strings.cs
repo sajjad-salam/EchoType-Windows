@@ -29,6 +29,8 @@ internal static partial class Loc {
         ["Hold to talk"] = "اضغط مطولًا للتحدث",
         ["Press to start/stop"] = "اضغط للبدء/الإيقاف",
         ["Recording mode"] = "وضع التسجيل",
+        ["Recording sounds"] = "أصوات التسجيل",
+        ["Play chimes when recording starts, is cut off, or its result is ready."] = "تشغيل أصوات تنبيه عند بدء التسجيل أو انقطاعه أو عندما تصبح نتيجته جاهزة.",
         ["Model windows"] = "نوافذ النماذج",
         ["Open this model directly."] = "افتح هذا النموذج مباشرة.",
         ["Testing…"] = "جارٍ الاختبار…",

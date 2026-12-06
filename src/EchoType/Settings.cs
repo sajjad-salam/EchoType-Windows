@@ -85,6 +85,9 @@ internal sealed class Settings {
     [JsonPropertyName("muteOtherAppsWhileDictating")]
     public bool MuteOtherAppsWhileDictating { get; set; } = true;
 
+    [JsonPropertyName("recordingSoundsEnabled")]
+    public bool RecordingSoundsEnabled { get; set; }
+
     /// <summary>
     /// When the site ends the recording on its own (silence detection, max clip length) while
     /// the key is still held (or not yet pressed again in toggle mode), keep that piece, restart
