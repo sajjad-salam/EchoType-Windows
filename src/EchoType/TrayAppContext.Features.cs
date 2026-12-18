@@ -441,7 +441,7 @@ internal sealed partial class TrayAppContext {
             Log.Write("failover: still busy, not switching");
             return;
         }
-        SelectModel(provider);
+        SelectModel(provider, userChoice: false);
     }
 
     private void SetAutoFailover(bool value) {
@@ -586,6 +586,41 @@ internal sealed partial class TrayAppContext {
         _settings.Save();
         StatusOverlay.ParkAfterMs = ms;
         Log.Write("settings: progressPillHideMs=" + ms);
+    }
+
+    private void SetHudStyle(HudStyle style) {
+        string id = HudLooks.Id(style);
+        if (_settings.HudStyleName != id) {
+            _settings.HudStyleName = id;
+            _settings.Save();
+            Log.Write("settings: hudStyle=" + id);
+        }
+        ApplyHudLook();
+        PreviewHud();
+    }
+
+    private void SetHudTone(HudTone tone) {
+        string id = tone.ToString().ToLowerInvariant();
+        if (_settings.HudToneName != id) {
+            _settings.HudToneName = id;
+            _settings.Save();
+            Log.Write("settings: hudTone=" + id);
+        }
+        ApplyHudLook();
+        PreviewHud();
+    }
+
+    private void ApplyHudLook() {
+        StatusOverlay.SetLook(HudLooks.ParseStyle(_settings.HudStyleName), HudLooks.ParseTone(_settings.HudToneName));
+        NotifyUi();
+    }
+
+    /// <summary>Shows the Listening pill for a moment so a new design can be seen; never during real work.</summary>
+    private void PreviewHud() {
+        if (IsBusy || RecorderCapturing) {
+            return;
+        }
+        StatusOverlay.ShowPreview();
     }
 
     private void SetHistoryLimit(int limit) {
@@ -788,6 +823,9 @@ internal sealed partial class TrayAppContext {
     void IAppWindowHost.SetRemoteSelectors(bool value) => SetRemoteSelectors(value);
     void IAppWindowHost.SetTranslationProvider(TranslationProvider provider) => SetTranslationProvider(provider);
     void IAppWindowHost.SetProgressPillHideMs(int ms) => SetProgressPillHideMs(ms);
+    void IAppWindowHost.SetHudStyle(HudStyle style) => SetHudStyle(style);
+    void IAppWindowHost.SetHudTone(HudTone tone) => SetHudTone(tone);
+    void IAppWindowHost.PreviewHud() => PreviewHud();
     void IAppWindowHost.OpenConfigFolder() => OpenFolder(Settings.Dir);
     void IAppWindowHost.OpenSoundsFolder() => OpenFolder(Path.Combine(Settings.Dir, "Sounds"));
     void IAppWindowHost.ExportSettings() => ExportSettings();

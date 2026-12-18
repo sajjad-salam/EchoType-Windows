@@ -22,7 +22,7 @@ internal enum WorkStage {
 
 /// <summary>
 /// Always-on-top HUD that slides up from the taskbar: a live voice-spectrum wave while
-/// dictating (plus the words so far, for models that stream a live transcript),
+/// dictating, drawn in the design and tone picked in the window (<see cref="HudLooks"/>),
 /// a slim progress pill while the transcript or reply is on its way, and short
 /// notices that replace Windows balloon tips. The listening and progress pills have
 /// an ✕ button that cancels the task; clicking it never takes focus from the app the
@@ -62,6 +62,8 @@ internal sealed class StatusOverlay : Form {
     private const int FinishHoldMs = 260;
 
     private static StatusOverlay? _instance;
+    private static HudStyle _style = HudStyle.Classic;
+    private static HudTone _tone = HudTone.Dark;
 
     /// <summary>
     /// After this many milliseconds the progress pill slides down off screen; the task keeps
@@ -128,6 +130,78 @@ internal sealed class StatusOverlay : Form {
     private Size _morphTo;
     private long _morphStarted;
     private bool _anchorTop;
+    private bool _light;
+    private HudPalette _pal = HudLooks.Palette(HudStyle.Classic, false);
+    private bool _preview;
+    private System.Windows.Forms.Timer? _previewTimer;
+
+    /// <summary>The design and tone of every pill. Applies at once if a pill is showing.</summary>
+    public static void SetLook(HudStyle style, HudTone tone) {
+        _style = style;
+        _tone = tone;
+        try {
+            if (_instance is { IsDisposed: false } hud) {
+                hud.ResolveLook();
+                if (hud._mode != Mode.Hidden && !hud._morphing) {
+                    hud.MeasureLayout();
+                    hud.PlaceAnchor();
+                    hud.Size = new Size(hud._targetWidth, hud._targetHeight);
+                    if (hud._motion == Motion.Idle) {
+                        hud.Location = new Point(hud._restX, hud._restY);
+                    }
+                    hud.PaintFrame();
+                }
+            }
+        } catch (Exception ex) {
+            Log.Write("hud: style change failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Slides the Listening pill up for a few seconds with a made-up voice so the chosen
+    /// design can be seen. Does nothing while a real pill is showing.
+    /// </summary>
+    public static void ShowPreview() {
+        try {
+            var hud = Instance();
+            if (hud._mode != Mode.Hidden && !hud._preview) {
+                return;
+            }
+            long start = Environment.TickCount64;
+            ShowListening("", () => {
+                float t = (Environment.TickCount64 - start) / 1000f;
+                // Syllables (fast) inside words (slow) with short pauses.
+                float words = MathF.Max(0, MathF.Sin(t * 2.3f) + 0.25f);
+                float syllables = 0.55f + 0.45f * MathF.Abs(MathF.Sin(t * 9.5f));
+                return Math.Clamp(words * syllables * 0.85f, 0, 1);
+            });
+            hud._preview = true;
+            hud._close = Rectangle.Empty; // a preview has nothing to cancel
+            hud._previewTimer?.Dispose();
+            var timer = new System.Windows.Forms.Timer { Interval = 3200 };
+            timer.Tick += (_, _) => {
+                timer.Stop();
+                timer.Dispose();
+                if (ReferenceEquals(hud._previewTimer, timer)) {
+                    hud._previewTimer = null;
+                }
+                if (hud._preview && hud._mode == Mode.Listening) {
+                    hud.BeginHide();
+                }
+            };
+            hud._previewTimer = timer;
+            timer.Start();
+        } catch (Exception ex) {
+            Log.Write("hud: preview failed: " + ex.Message);
+        }
+    }
+
+    private void ResolveLook() {
+        _light = HudLooks.IsLight(_tone);
+        _pal = HudLooks.Palette(_style, _light);
+    }
+
+    private float PxPerDip => (IsHandleCreated ? DeviceDpi : 96) / 96f;
 
     /// <param name="spectrum">
     /// Fills one 0–1 value per bar (low to high frequency) and returns true when a real
@@ -359,6 +433,7 @@ internal sealed class StatusOverlay : Form {
     /// <summary>The ✕ is live: listening or progress pill, settled, not finishing.</summary>
     private bool IsCancelable =>
         _mode is Mode.Listening or Mode.Working
+        && !_preview
         && _motion != Motion.Out
         && !_morphing
         && !_workFinishing
@@ -399,6 +474,7 @@ internal sealed class StatusOverlay : Form {
         if (disposing) {
             _tick.Stop();
             _tick.Dispose();
+            _previewTimer?.Dispose();
             _listenFont.Dispose();
             _liveFont.Dispose();
             _titleFont.Dispose();
@@ -431,7 +507,9 @@ internal sealed class StatusOverlay : Form {
             bool morph = wasVisible && Visible && _motion == Motion.Idle && _mode != mode;
             _morphing = false;
             _mode = mode;
+            _preview = false;
             _closePressed = false;
+            ResolveLook();
             MeasureLayout();
             PlaceAnchor();
             Array.Clear(_bars);
@@ -637,8 +715,9 @@ internal sealed class StatusOverlay : Form {
         int shadow = Dip(ShadowDip);
         _close = Rectangle.Empty;
         if (_mode == Mode.Listening) {
-            int w = Dip(_live.Length > 0 ? LiveWidthDip : ListenWidthDip);
-            int h = Dip(ListenHeightDip);
+            HudShape shape = HudLooks.Shape(_style);
+            int w = Dip(_live.Length > 0 ? Math.Max(LiveWidthDip, shape.WidthDip) : shape.WidthDip);
+            int h = Dip(shape.HeightDip);
             _liveShown = "";
             if (_live.Length > 0) {
                 int textW = w - Dip(44);
@@ -650,7 +729,7 @@ internal sealed class StatusOverlay : Form {
             _targetWidth = w + shadow * 2;
             _targetHeight = h + shadow * 2;
             _pill = new Rectangle(shadow, shadow, w, h);
-            _close = CloseRect(Dip(ListenHeightDip));
+            _close = _preview ? Rectangle.Empty : CloseRect(Dip(shape.HeightDip));
             return;
         }
 
@@ -678,17 +757,7 @@ internal sealed class StatusOverlay : Form {
     }
 
     /// <summary>The ✕ button, centred in the first <paramref name="rowHeight"/> of the pill, at the trailing edge.</summary>
-    private Rectangle CloseRect(int rowHeight) {
-        int size = Dip(CloseSizeDip);
-        if (rowHeight < size + Dip(8)) {
-            size = Math.Max(Dip(20), rowHeight - Dip(16));
-        }
-        return MirrorInPill(new Rectangle(
-            _pill.Right - Dip(12) - size,
-            _pill.Top + (rowHeight - size) / 2,
-            size,
-            size));
-    }
+    private Rectangle CloseRect(int rowHeight) => HudLooks.CloseRect(_pill, rowHeight, PxPerDip, Loc.Rtl);
 
     private void PlaceAnchor() {
         var screen = Screen.FromPoint(Cursor.Position);
@@ -774,9 +843,9 @@ internal sealed class StatusOverlay : Form {
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Color.Transparent);
-            int radius = Dip(HudTheme.PillRadiusDip);
-            HudTheme.DrawShadow(g, _pill, radius);
-            HudTheme.DrawPill(g, _pill, radius);
+            HudShape shape = HudLooks.Shape(_style);
+            float radius = HudLooks.Radius(shape, _pill, PxPerDip);
+            HudLooks.DrawSurface(g, _pill, radius, _style, _pal, _mode == Mode.Listening ? _smoothed : 0, PxPerDip);
             if (_morphing) {
                 // Content appears once the pill has settled into its new shape.
             } else if (_mode == Mode.Listening) {
@@ -800,9 +869,9 @@ internal sealed class StatusOverlay : Form {
 
     private void DrawListening(Graphics g, Rectangle pill) {
         if (_liveShown.Length > 0) {
-            var header = new Rectangle(pill.Left, pill.Top, pill.Width, Dip(ListenHeightDip));
+            var header = new Rectangle(pill.Left, pill.Top, pill.Width, Dip(HudLooks.Shape(_style).HeightDip));
             DrawListeningHeader(g, header);
-            using (var rule = new Pen(Color.FromArgb(40, 255, 255, 255))) {
+            using (var rule = new Pen(_pal.Track)) {
                 g.DrawLine(rule, pill.Left + Dip(18), header.Bottom - Dip(4), pill.Right - Dip(18), header.Bottom - Dip(4));
             }
             var textRect = new Rectangle(
@@ -810,71 +879,17 @@ internal sealed class StatusOverlay : Form {
                 header.Bottom + Dip(2),
                 pill.Width - Dip(44),
                 pill.Bottom - header.Bottom - Dip(10));
-            TextRenderer.DrawText(g, _liveShown, _liveFont, textRect, HudTheme.Body, LiveFlags());
+            TextRenderer.DrawText(g, _liveShown, _liveFont, textRect, _pal.Text, LiveFlags());
             return;
         }
         DrawListeningHeader(g, pill);
     }
 
-    private void DrawListeningHeader(Graphics g, Rectangle pill) {
-        int pad = Dip(18);
-        var dotBox = MirrorInPill(new Rectangle(pill.Left + pad, pill.Top + pill.Height / 2 - Dip(5), Dip(10), Dip(10)));
-        float cx = dotBox.Left + dotBox.Width / 2f;
-        int cy = pill.Top + pill.Height / 2;
-        float pulse = 0.55f + 0.45f * MathF.Sin(_time * 5.5f);
-        float glow = Dip(6) + Dip(3) * pulse + Dip(6) * _smoothed * pulse;
-        using (var glowBrush = new SolidBrush(Color.FromArgb((int)(40 + 50 * _smoothed), 255, 88, 88))) {
-            g.FillEllipse(glowBrush, cx - glow, cy - glow, glow * 2, glow * 2);
-        }
-        using (var dot = new SolidBrush(HudTheme.ListenDot)) {
-            float d = DipF(4.5f);
-            g.FillEllipse(dot, cx - d, cy - d, d * 2, d * 2);
-        }
+    private void DrawListeningHeader(Graphics g, Rectangle pill) =>
+        HudLooks.DrawListening(g, pill, _style, _pal, _bars, _smoothed, _time, PxPerDip, _title, _listenFont, Loc.Rtl);
 
-        // [dot] Listening  [voice spectrum]  [✕]  — mirrored for Arabic.
-        int waveWidth = Dip(172);
-        int waveRight = pill.Right - Dip(12) - Dip(CloseSizeDip) - Dip(12);
-        var wave = MirrorInPill(new Rectangle(
-            waveRight - waveWidth,
-            pill.Top + Dip(14),
-            waveWidth,
-            pill.Height - Dip(28)));
-        int labelLeft = pill.Left + pad + Dip(18);
-        var labelBounds = MirrorInPill(new Rectangle(
-            labelLeft,
-            pill.Top,
-            Math.Max(Dip(60), waveRight - waveWidth - Dip(8) - labelLeft),
-            pill.Height));
-        TextRenderer.DrawText(g, _title, _listenFont, labelBounds,
-            HudTheme.Body,
-            Loc.Flags(TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding));
-        HudTheme.DrawWave(g, wave, _bars, Color.White, Dip(18));
-    }
-
-    private void DrawCloseButton(Graphics g) {
-        if (_close.IsEmpty) {
-            return;
-        }
-        var r = new RectangleF(_close.X + 0.5f, _close.Y + 0.5f, _close.Width - 1, _close.Height - 1);
-        Color fill = _closePressed ? Color.FromArgb(90, HudTheme.Red)
-            : _closeHover ? Color.FromArgb(56, HudTheme.Red)
-            : Color.FromArgb(24, 255, 255, 255);
-        using (var brush = new SolidBrush(fill)) {
-            g.FillEllipse(brush, r);
-        }
-        using (var ring = new Pen(_closeHover ? Color.FromArgb(150, HudTheme.Red) : HudTheme.Border, 1f)) {
-            g.DrawEllipse(ring, r);
-        }
-        float s = r.Width * 0.17f;
-        float cx = r.Left + r.Width / 2f;
-        float cy = r.Top + r.Height / 2f;
-        using var pen = new Pen(_closeHover ? HudTheme.Red : HudTheme.Title, DipF(1.6f)) {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-        };
-        g.DrawLine(pen, cx - s, cy - s, cx + s, cy + s);
-        g.DrawLine(pen, cx + s, cy - s, cx - s, cy + s);
-    }
+    private void DrawCloseButton(Graphics g) =>
+        HudLooks.DrawCloseButton(g, _close, _pal, _closeHover, _closePressed, PxPerDip);
 
     private void DrawWorking(Graphics g, Rectangle pill) {
         int pad = Dip(20);
@@ -882,17 +897,17 @@ internal sealed class StatusOverlay : Form {
         int contentW = pill.Width - pad - Dip(12) - Dip(CloseSizeDip) - Dip(12);
         var textRow = MirrorInPill(new Rectangle(pill.Left + pad, pill.Top + Dip(8), contentW, Dip(22)));
         if (_body.Length > 0) {
-            TextRenderer.DrawText(g, _body, _detailFont, textRow, HudTheme.Muted,
+            TextRenderer.DrawText(g, _body, _detailFont, textRow, _pal.Muted,
                 Loc.Flags(TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding));
         }
         TextRenderer.DrawText(g, WorkLabel(), _titleFont, textRow,
-            _workFinishing ? HudTheme.Mint : HudTheme.Body,
+            _workFinishing ? _pal.Done : _pal.Text,
             Loc.Flags(TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding));
 
         float barH = DipF(4f);
         var track = MirrorInPill(new RectangleF(pill.Left + pad, pill.Bottom - Dip(13) - barH, contentW, barH));
         using (var trackPath = HudTheme.Rounded(track, barH / 2))
-        using (var trackBrush = new SolidBrush(Color.FromArgb(34, 255, 255, 255))) {
+        using (var trackBrush = new SolidBrush(_pal.Track)) {
             g.FillPath(trackBrush, trackPath);
         }
 
@@ -901,11 +916,11 @@ internal sealed class StatusOverlay : Form {
         var fill = Loc.Rtl
             ? new RectangleF(track.Right - fillW, track.Top, fillW, barH)
             : new RectangleF(track.Left, track.Top, fillW, barH);
-        Color end = _workFinishing ? HudTheme.Mint : HudTheme.Teal;
+        Color end = _workFinishing ? _pal.Done : _pal.ProgressTo;
         using var fillPath = HudTheme.Rounded(fill, barH / 2);
         using (var fillBrush = new LinearGradientBrush(
             new RectangleF(track.Left - 1, track.Top, track.Width + 2, barH),
-            Loc.Rtl ? end : HudTheme.Blue, Loc.Rtl ? HudTheme.Blue : end, LinearGradientMode.Horizontal)) {
+            Loc.Rtl ? end : _pal.ProgressFrom, Loc.Rtl ? _pal.ProgressFrom : end, LinearGradientMode.Horizontal)) {
             g.FillPath(fillBrush, fillPath);
         }
 
@@ -948,10 +963,10 @@ internal sealed class StatusOverlay : Form {
         var bodyRect = MirrorInPill(new Rectangle(pill.Left + Dip(22), top + Dip(20), textW - Dip(6), pill.Height - Dip(36)));
         bool bodyRtl = Loc.Rtl || ArabicFont.StartsRightToLeft(_body);
         TextRenderer.DrawText(g, _title, _titleFont, titleRect,
-            HudTheme.Title,
+            _pal.Text,
             Loc.Flags(TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding));
         TextRenderer.DrawText(g, _body, _bodyFont, bodyRect,
-            HudTheme.Body,
+            _pal.Text,
             TextFormatFlags.WordBreak | TextFormatFlags.NoPadding
             | (bodyRtl ? TextFormatFlags.RightToLeft | TextFormatFlags.Right : TextFormatFlags.Left));
     }

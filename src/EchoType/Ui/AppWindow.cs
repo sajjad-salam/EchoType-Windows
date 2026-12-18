@@ -59,6 +59,7 @@ internal interface IAppWindowHost {
     void SetShowAskReplyWindow(bool value);
     event Action? UiChanged;
     void SelectModel(TranscriptionProvider provider);
+    void SelectFastestModel();
     void OpenModel(TranscriptionProvider provider);
     void SetToggleRecording(bool toggle);
     void SetMuteOthers(bool value);
@@ -105,6 +106,9 @@ internal interface IAppWindowHost {
     // Advanced options and settings transfer
     void SetTranslationProvider(TranslationProvider provider);
     void SetProgressPillHideMs(int ms);
+    void SetHudStyle(HudStyle style);
+    void SetHudTone(HudTone tone);
+    void PreviewHud();
     void OpenConfigFolder();
     void OpenSoundsFolder();
     void ExportSettings();
@@ -208,6 +212,8 @@ internal sealed class AppWindow : Form {
     private readonly HudToggleRow _remoteSelectorsToggle;
     private readonly HudToggleRow _failoverToggle;
     private readonly NumericUpDown _pillMs;
+    private readonly HudSegmented _hudToneSeg;
+    private readonly HudStyleGallery _hudGallery;
     private readonly TextBox _search;
     private readonly ListBox _searchResults;
     private readonly List<SearchEntry> _searchIndex = [];
@@ -325,8 +331,9 @@ internal sealed class AppWindow : Form {
 
         AddSection(home, Loc.T("Dictation"));
         var dictation = AddCard(home);
-        _modelSeg = TranscriptionModelSegmented(provider => _host.SelectModel(provider));
-        AddRow(dictation, Loc.T("Transcription model"), Loc.T("Turns your speech into text."), _modelSeg, 300);
+        _modelSeg = TranscriptionModelSegmented();
+        AddRow(dictation, Loc.T("Transcription model"),
+            Loc.T("Fastest uses whichever model is ready first at launch."), _modelSeg, 360);
         _modeSeg = new HudSegmented { Items = [Loc.T("Hold to talk"), Loc.T("Press to start/stop")] };
         _modeSeg.SelectedIndexChanged += (_, _) => {
             if (!_syncing) {
@@ -422,7 +429,7 @@ internal sealed class AppWindow : Form {
         var switchCard = AddCard(shortcuts);
         _chatgptKey = AddHotkey(switchCard, Loc.T("Switch to ChatGPT"), AppShortcut.ChatGpt);
         _geminiKey = AddHotkey(switchCard, Loc.T("Switch to Gemini"), AppShortcut.Gemini);
-        _claudeKey = AddHotkey(switchCard, Loc.T("Switch to Claude (live transcript)"), AppShortcut.Claude);
+        _claudeKey = AddHotkey(switchCard, Loc.T("Switch to Claude"), AppShortcut.Claude);
         AddSection(shortcuts, Loc.T("Other shortcuts"));
         var otherKeys = AddCard(shortcuts);
         _windowKey = AddHotkey(otherKeys, Loc.T("Open model window"), AppShortcut.ModelWindow);
@@ -478,6 +485,27 @@ internal sealed class AppWindow : Form {
 
         // ── Settings ──────────────────────────────────────────
         var settings = AddPage(GlyphSettings, Loc.T("Settings"), Loc.T("General options, language and app controls."));
+        AddSection(settings, Loc.T("Listening pill"));
+        var pillCard = AddCard(settings);
+        _hudToneSeg = new HudSegmented { Items = [Loc.T("Dark"), Loc.T("Light"), Loc.T("Match Windows")] };
+        _hudToneSeg.SelectedIndexChanged += (_, _) => {
+            if (!_syncing) {
+                _host.SetHudTone(_hudToneSeg.SelectedIndex switch {
+                    1 => HudTone.Light,
+                    2 => HudTone.System,
+                    _ => HudTone.Dark,
+                });
+            }
+        };
+        AddRow(pillCard, Loc.T("Theme"), Loc.T("The pill that slides up from the bottom while you speak."), _hudToneSeg, 330);
+        _hudGallery = new HudStyleGallery();
+        _hudGallery.StyleChosen += style => _host.SetHudStyle(style);
+        AddRowControl(pillCard, _hudGallery, HudStyleGallery.HeightDip);
+        IndexRow(pillCard, _hudGallery, Loc.T("Listening pill design"), Loc.T("Classic, Aurora, Glass, Neon, Minimal, Dots"));
+        var previewButton = MakeButton(Loc.T("Show preview"), HudButton.Kind.Ghost);
+        previewButton.Click += (_, _) => _host.PreviewHud();
+        AddRow(pillCard, Loc.T("Preview"), Loc.T("Slides the pill up for a few seconds."), previewButton, 200);
+
         AddSection(settings, Loc.T("Paste"));
         var paste = AddCard(settings);
         _enterToggle = AddToggle(paste, Loc.T("Press Enter after paste"), null,
@@ -734,7 +762,8 @@ internal sealed class AppWindow : Form {
         _syncing = true;
         try {
             var s = _host.Settings;
-            _modelSeg.SetSilent(s.TranscriptionProvider == TranscriptionProvider.Gemini ? 0 : 1);
+            _modelSeg.SetSilent(s.FastestTranscriptionModel ? 0
+                : s.TranscriptionProvider == TranscriptionProvider.Gemini ? 1 : 2);
             _cleanToggle.SetSilent(s.AutoClean);
             _cleanSeg.SetSilent(ProviderIndex(s.CleanProvider));
             _cleanWindowButton.Text = Loc.F(_host.CleanWindowVisible ? "Close {0} window" : "Open {0} window", _host.CleanModelName);
@@ -758,6 +787,10 @@ internal sealed class AppWindow : Form {
             _updatesToggle.SetSilent(s.CheckForUpdates);
             _remoteSelectorsToggle.SetSilent(s.RemoteSelectors);
             _failoverToggle.SetSilent(s.AutoFailover);
+            HudTone hudTone = HudLooks.ParseTone(s.HudToneName);
+            _hudToneSeg.SetSilent(hudTone switch { HudTone.Light => 1, HudTone.System => 2, _ => 0 });
+            _hudGallery.Light = HudLooks.IsLight(hudTone);
+            _hudGallery.Selected = HudLooks.ParseStyle(s.HudStyleName);
             _updateRow.Description = _host.UpdateStatus;
             _updateRow.Invalidate();
             _updateButton.Text = _host.UpdateAvailable ? Loc.T("Install update") : Loc.T("Check now");
@@ -1223,12 +1256,26 @@ internal sealed class AppWindow : Form {
         return seg;
     }
 
-    /// <summary>Gemini / Claude only — ChatGPT can't transcribe (TranscriptionProviders.CanTranscribe).</summary>
-    private HudSegmented TranscriptionModelSegmented(Action<TranscriptionProvider> select) {
-        var seg = new HudSegmented { Items = ["Gemini", "Claude"] };
+    /// <summary>
+    /// Fastest / Gemini / Claude. ChatGPT can't transcribe (TranscriptionProviders.CanTranscribe).
+    /// Picking a model turns Fastest off; picking Fastest lets the ready-first model win again.
+    /// </summary>
+    private HudSegmented TranscriptionModelSegmented() {
+        var seg = new HudSegmented { Items = [Loc.T("Fastest"), "Gemini", "Claude"] };
         seg.SelectedIndexChanged += (_, _) => {
-            if (!_syncing) {
-                select(seg.SelectedIndex == 0 ? TranscriptionProvider.Gemini : TranscriptionProvider.Claude);
+            if (_syncing) {
+                return;
+            }
+            switch (seg.SelectedIndex) {
+                case 0:
+                    _host.SelectFastestModel();
+                    break;
+                case 1:
+                    _host.SelectModel(TranscriptionProvider.Gemini);
+                    break;
+                default:
+                    _host.SelectModel(TranscriptionProvider.Claude);
+                    break;
             }
         };
         return seg;

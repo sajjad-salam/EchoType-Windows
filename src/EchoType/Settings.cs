@@ -106,6 +106,17 @@ internal sealed class Settings {
     public int ProgressPillHideMs { get; set; } = 1200;
 
     /// <summary>
+    /// Design of the pill that slides up while you dictate: "classic", "aurora", "glass",
+    /// "neon", "minimal" or "dots" (<see cref="Ui.HudStyle"/>). Unknown values mean classic.
+    /// </summary>
+    [JsonPropertyName("hudStyle")]
+    public string HudStyleName { get; set; } = "classic";
+
+    /// <summary>"dark", "light" or "system" (follow the Windows app theme).</summary>
+    [JsonPropertyName("hudTone")]
+    public string HudToneName { get; set; } = "dark";
+
+    /// <summary>
     /// When false (default), hold a recording shortcut to talk and release to stop.
     /// When true, press once to start and press the same key again to stop.
     /// Applies to dictation, selection rewrite, Ask model, and custom commands.
@@ -321,6 +332,14 @@ internal sealed class Settings {
     /// <summary>"gemini" or "claude". ChatGPT and unknown values fall back to Claude.</summary>
     [JsonPropertyName("transcriptionProvider")]
     public string TranscriptionProviderName { get; set; } = "claude";
+
+    /// <summary>
+    /// True: at launch EchoType loads every transcription model and uses the first one whose
+    /// dictation mic is ready ("Fastest"). False: it always uses <see cref="TranscriptionProvider"/>,
+    /// the model the user picked.
+    /// </summary>
+    [JsonPropertyName("fastestTranscriptionModel")]
+    public bool FastestTranscriptionModel { get; set; } = true;
 
     /// <summary>
     /// When true, plain dictation is sent to the cleaning model (<see cref="CleanProvider"/>)

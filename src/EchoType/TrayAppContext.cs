@@ -42,6 +42,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     private readonly ToolStripMenuItem _commandsRoot;
     private readonly ToolStripMenuItem _geminiModelItem;
     private readonly ToolStripMenuItem _claudeModelItem;
+    private readonly ToolStripMenuItem _fastestModelItem;
     private readonly ToolStripMenuItem _modelShortcutsItem;
     private readonly ToolStripMenuItem _pressEnterItem;
     private readonly ToolStripMenuItem _pressEnterShortcutItem;
@@ -169,10 +170,13 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         var closeLoginItem = new ToolStripMenuItem(Loc.T("Close login window"), null, (_, _) => _web.HideLoginWindow());
         _geminiModelItem = new ToolStripMenuItem("Gemini", null, (_, _) => SelectModel(TranscriptionProvider.Gemini));
         _claudeModelItem = new ToolStripMenuItem("Claude", null, (_, _) => SelectModel(TranscriptionProvider.Claude));
+        _fastestModelItem = new ToolStripMenuItem(Loc.T("Fastest (ready first)"), null, (_, _) => SelectFastestModel());
         _modelShortcutsItem = new ToolStripMenuItem();
         _modelShortcutsItem.Click += (_, _) => OpenModelShortcutsUi();
         var modelRoot = new ToolStripMenuItem(Loc.T("Transcription model"));
         // ChatGPT is not offered for transcription (TranscriptionProviders.CanTranscribe).
+        modelRoot.DropDownItems.Add(_fastestModelItem);
+        modelRoot.DropDownItems.Add(new ToolStripSeparator());
         modelRoot.DropDownItems.Add(_geminiModelItem);
         modelRoot.DropDownItems.Add(_claudeModelItem);
         modelRoot.DropDownItems.Add(new ToolStripSeparator());
@@ -377,6 +381,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         _textExpander.Start(_settings.TextShortcuts, _settings.TextShortcutsEnabled);
         StatusOverlay.CancelClicked += OnHudCancelClicked;
         StatusOverlay.ParkAfterMs = _settings.ProgressPillHideMs;
+        StatusOverlay.SetLook(HudLooks.ParseStyle(_settings.HudStyleName), HudLooks.ParseTone(_settings.HudToneName));
 
         Log.Write($"launch: EchoType for Windows started (model={_web.Site.Id}, hotkey={HotkeyNames.For(_settings.DictationChord)}, askModelVk=0x{_settings.AskModelVk:X2}, askModel={_settings.AskProviderName}, translate={HotkeyNames.For(_settings.TranslateChord)}, translateSelection={HotkeyNames.For(_settings.TranslateSelectionChord)}, translateTo={_settings.TranslateTargetLanguage}, translateSelectionTo={_settings.TranslateSelectionTargetLanguage}, openModelWindowVk=0x{_settings.OpenModelWindowVk:X2}, commands={_settings.ActiveCommands.Count}, toggleRecording={_settings.ToggleRecording}, pressEnterAfterPaste={_settings.PressEnterAfterPaste}, pressEnterToggleVk=0x{_settings.PressEnterToggleVk:X2}, chatgptSwitchVk=0x{_settings.ChatGptSwitchVk:X2}, geminiSwitchVk=0x{_settings.GeminiSwitchVk:X2}, muteOtherAppsWhileDictating={_settings.MuteOtherAppsWhileDictating}, longDictation={_settings.LongDictation})");
         StartupRegistration.Apply(_settings.StartWithWindows);
@@ -1056,10 +1061,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     }
 
     private void OnCancelRequested() {
-        // Physical Esc swallowed while Listening or choosing a command button.
-        if (_phase == AppPhase.Listening) {
-            _ = CancelAndResetAsync("cancelled with Esc");
-        } else if (_actionPicker != null) {
+        // Physical Esc swallowed only while choosing a command button. Esc never cancels
+        // a recording or a transcription: a double-tap of the dictation key does that.
+        if (_actionPicker != null) {
             Log.Write("command: action picker closed with Esc");
             DismissActionPicker();
         }
@@ -1207,7 +1211,6 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         _pieceStartedAt = default; // first piece is timed from key-down, like a normal take
         SetPhase(AppPhase.Listening);
         _listenFinishGate = 0;
-        _hotkey.EscSwallowActive = true;
         NativeMethods.SetThreadExecutionState(NativeMethods.ES_CONTINUOUS | NativeMethods.ES_SYSTEM_REQUIRED);
 
         if (_hotkeyHeld) {
@@ -1561,9 +1564,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             if (!form.IsDisposed) {
                 form.Dispose();
             }
-            if (!RecorderCapturing) {
-                _hotkey.EscSwallowActive = false;
-            }
+            _hotkey.EscSwallowActive = false;
         }
     }
 
@@ -2720,10 +2721,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         var cts = new CancellationTokenSource();
         _micLevelCts = cts;
         _ = PumpWebMicLevelAsync(cts.Token);
-        // Every model gets the live pump: any site that writes words into its composer
-        // while you speak (Claude does) shows them under the wave; a site that only fills
-        // the composer after you stop (ChatGPT) leaves the pill compact.
-        _ = PumpLiveTranscriptAsync(cts.Token);
+        // No live transcript in the HUD: every model (Claude included, though it writes
+        // words into its composer while you speak) shows only the wave, and the text
+        // appears once, when the finished transcript is pasted.
     }
 
     private void StopMicLevelPump() {
@@ -2756,36 +2756,6 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             }
             try {
                 await Task.Delay(40, cancel);
-            } catch (OperationCanceledException) {
-                return;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Live models write words into their composer while you speak. Mirror them in the
-    /// Listening HUD so the transcript is visible live; the final text is still
-    /// taken from the composer after recording stops.
-    /// </summary>
-    private async Task PumpLiveTranscriptAsync(CancellationToken cancel) {
-        string shown = "";
-        while (!cancel.IsCancellationRequested) {
-            try {
-                var driver = _web.Driver;
-                // While Long dictation collects a piece the composer holds text that is about
-                // to join the earlier pieces; keep showing what's already there.
-                if (driver != null && !_longContinuing) {
-                    string text = JoinLongPieces(await driver.LiveTranscriptAsync());
-                    if (!cancel.IsCancellationRequested && !_longContinuing && text != shown) {
-                        shown = text;
-                        StatusOverlay.SetLiveTranscript(text);
-                    }
-                }
-            } catch (Exception) {
-                // Keep the last text; the final transcript is read separately.
-            }
-            try {
-                await Task.Delay(200, cancel);
             } catch (OperationCanceledException) {
                 return;
             }
@@ -2902,9 +2872,6 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             }
             _longPieces.Add(Task.FromResult(piece));
             RecordLongPiece(session, number, piece, pieceSeconds);
-            if (piece.Length > 0) {
-                StatusOverlay.SetLiveTranscript(JoinLongPieces(""));
-            }
         }
 
         if (!_hotkeyHeld) {
@@ -3237,6 +3204,8 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     }
 
     private void SyncModelMenu() {
+        // In Fastest mode both Fastest and the model it picked are checked.
+        _fastestModelItem.Checked = _settings.FastestTranscriptionModel;
         _geminiModelItem.Text = ModelMenuLabel("Gemini", _settings.GeminiSwitchVk);
         _geminiModelItem.Checked = _settings.TranscriptionProvider == TranscriptionProvider.Gemini;
         _claudeModelItem.Text = ModelMenuLabel("Claude", _settings.ClaudeSwitchVk);
@@ -3246,13 +3215,24 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     private static string ModelMenuLabel(string name, int vk) =>
         vk <= 0 ? name : name + " (" + HotkeyNames.For(vk) + ")";
 
-    private void SelectModel(TranscriptionProvider provider) {
+    /// <param name="userChoice">
+    /// True when the user picked this model (menu, window, shortcut): it becomes their fixed
+    /// model and Fastest is turned off. False for automatic failover, which keeps Fastest as is.
+    /// </param>
+    private void SelectModel(TranscriptionProvider provider, bool userChoice = true) {
         if (!provider.CanTranscribe()) {
             Log.Write("settings: " + ChatSite.For(provider).DisplayName + " can't be used for transcription, ignored");
             ShowBalloon(Loc.F("{0} can't be used for transcription. Use Gemini or Claude.", ChatSite.For(provider).DisplayName),
                 OverlayKind.Warning);
             SyncModelMenu();
+            NotifyUi();
             return;
+        }
+        if (userChoice && _settings.FastestTranscriptionModel) {
+            _settings.FastestTranscriptionModel = false;
+            _settings.Save();
+            Log.Write("settings: fastestTranscriptionModel=false (picked " + ChatSite.For(provider).DisplayName + ")");
+            NotifyUi();
         }
         if (_startupModelCandidates != null) {
             CancelStartupModelRace();
@@ -3665,7 +3645,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         foreach (TranscriptionProvider provider in TranscriptionProviders.Transcribing) {
             ChatGPTWebController web = provider == _settings.TranscriptionProvider
                 ? _web
-                : new ChatGPTWebController(ChatSite.For(provider), keepStandby: true);
+                : _modelWindows.TryGetValue(provider, out ChatGPTWebController? preloaded)
+                    ? preloaded
+                    : new ChatGPTWebController(ChatSite.For(provider), keepStandby: true);
             candidates.Add(new StartupModelCandidate(provider, web));
         }
         // Give every non-active provider a permanent owner before loading starts.
@@ -3698,7 +3680,10 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             outcomes.Add(probe);
             Log.Write("launch: model race " + probe.Web.Site.DisplayName + " -> "
                 + probe.Outcome + " in " + probe.Elapsed.TotalSeconds.ToString("0.0") + "s");
-            if (winner == null && probe.Outcome == ReadyOutcome.Ready) {
+            // Fastest: the first ready page wins. A fixed model: only that model's page
+            // can win; the others still preload in the background.
+            if (winner == null && probe.Outcome == ReadyOutcome.Ready
+                && (_settings.FastestTranscriptionModel || probe.Provider == _settings.TranscriptionProvider)) {
                 winner = probe;
                 if (!IsBusy) {
                     PromoteStartupModel(winner);
@@ -3741,7 +3726,8 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         UpdateStatusIcon();
         UpdateStatusText();
         RebuildCommandsMenu();
-        Log.Write("launch: fastest transcription model selected: " + _web.Site.DisplayName);
+        Log.Write("launch: transcription model selected: " + _web.Site.DisplayName
+            + (_settings.FastestTranscriptionModel ? " (fastest)" : " (fixed)"));
     }
 
     private static async Task<StartupModelProbe> ProbeStartupModelAsync(StartupModelCandidate candidate) {
@@ -3754,6 +3740,24 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             outcome = ReadyOutcome.NotReady;
         }
         return new StartupModelProbe(candidate.Provider, candidate.Web, outcome, timer.Elapsed);
+    }
+
+    /// <summary>Turns Fastest on and lets the first ready model become the transcription model.</summary>
+    private void SelectFastestModel() {
+        bool changed = !_settings.FastestTranscriptionModel;
+        _settings.FastestTranscriptionModel = true;
+        _settings.Save();
+        Log.Write("settings: fastestTranscriptionModel=true");
+        SyncModelMenu();
+        NotifyUi();
+        if (!changed) {
+            return;
+        }
+        ShowBalloon(Loc.T("Using the fastest transcription model."), OverlayKind.Success);
+        if (IsBusy) {
+            return; // takes effect at the next launch; don't switch pages mid-dictation
+        }
+        _ = SelectFastestStartupModelAsync();
     }
 
     private void CancelStartupModelRace() {
@@ -4001,6 +4005,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     void IAppWindowHost.EditAppProfiles() => EditAppProfiles();
 
     void IAppWindowHost.SelectModel(TranscriptionProvider provider) => SelectModel(provider);
+    void IAppWindowHost.SelectFastestModel() => SelectFastestModel();
     void IAppWindowHost.OpenModel(TranscriptionProvider provider) => OpenModel(provider);
     void IAppWindowHost.SetToggleRecording(bool toggle) => SetToggleRecording(toggle);
     void IAppWindowHost.ToggleLoginWindow() => OpenModelWindow();

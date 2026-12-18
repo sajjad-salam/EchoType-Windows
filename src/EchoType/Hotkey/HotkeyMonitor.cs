@@ -8,8 +8,8 @@ namespace EchoType.Hotkey;
 /// Global recording hotkey via a low-level keyboard hook (HotkeyMonitor.swift /
 /// CGEventTap analog). The hook swallows every physical hotkey event (first down,
 /// auto-repeat downs, and up) so the key cannot type or stick as a modifier in
-/// other apps, and swallows physical Esc while EscSwallowActive — the no-HUD cancel
-/// path (including after the key is released in press-to-start/stop mode).
+/// other apps, and swallows physical Esc while EscSwallowActive — set only while a
+/// command's button picker is open. Esc never cancels a recording or transcription.
 ///
 /// Multiple hold shortcuts are supported (dictation + custom commands). Only one can
 /// be held at a time. Custom commands may use one to three keys. Single keys are
@@ -54,7 +54,7 @@ internal sealed class HotkeyMonitor : IDisposable {
     /// </summary>
     public event Action<HotkeyChord>? ChordReleased;
 
-    /// <summary>When true the hook swallows Esc presses. Set while Listening or choosing a command button.</summary>
+    /// <summary>When true the hook swallows Esc presses. Set only while choosing a command button.</summary>
     public volatile bool EscSwallowActive;
 
     /// <summary>When true the hook swallows every physical key and reports it via KeyCaptured / ChordCaptured.</summary>
@@ -226,8 +226,7 @@ internal sealed class HotkeyMonitor : IDisposable {
                     } else if (TryHandleHold(kbd, down, up)) {
                         return new IntPtr(1);
                     } else if (down && EscSwallowActive && kbd.vkCode == NativeMethods.VK_ESCAPE) {
-                        // Swallow Esc for the whole Listening phase, including toggle
-                        // mode after the recording key has been released.
+                        // Swallow Esc only while a command's button picker is open.
                         PostToUi(_raiseCancel);
                         return new IntPtr(1);
                     }
