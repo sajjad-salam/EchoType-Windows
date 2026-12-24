@@ -9,18 +9,20 @@ namespace EchoType.Ui;
 /// in to the models, choosing how to record, and a live test dictation. Opens by itself on the
 /// first launch and again from tray → More → Run setup again, or Settings → Setup.
 /// </summary>
-internal sealed class SetupWizardForm : Form {
+internal sealed class SetupWizardForm : GlassDialog {
 
     private readonly IAppWindowHost _host;
     private readonly Label _stepLabel;
     private readonly Label _title;
     private readonly Label _intro;
-    private readonly Panel _body;
+    private readonly GlassScroller _body;
     private readonly Button _back;
     private readonly Button _next;
     private readonly System.Windows.Forms.Timer _refresh;
     private readonly List<(string Id, Label Status, Button Fix)> _rows = [];
     private int _step;
+    private int _direction;
+    private Control? _content;
     private TextBox? _testBox;
     private Label? _testStatus;
 
@@ -34,18 +36,17 @@ internal sealed class SetupWizardForm : Form {
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = true;
-        ClientSize = new Size(680, 540);
+        ClientSize = new Size(640, 560);
         Padding = new Padding(24);
 
-        _stepLabel = new Label { Dock = DockStyle.Top, AutoSize = true, ForeColor = SystemColors.GrayText };
+        _stepLabel = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 0, 3, 2) };
         _title = DialogTheme.Heading("");
-        _title.Dock = DockStyle.Top;
         _intro = DialogTheme.SupportingText("");
-        _intro.Dock = DockStyle.Top;
-        _intro.MaximumSize = new Size(620, 0);
-        _intro.Padding = new Padding(0, 0, 0, 14);
+        _intro.MaximumSize = Size.Empty;
+        _intro.Margin = new Padding(3, 0, 3, 16);
 
-        _body = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        _body = new GlassScroller { Dock = DockStyle.Fill };
+        _body.ClientSizeChanged += (_, _) => FitBody();
 
         _back = new Button { Text = Loc.T("Back"), AutoSize = true };
         _back.Click += (_, _) => Go(_step - 1);
@@ -62,22 +63,17 @@ internal sealed class SetupWizardForm : Form {
         skip.LinkClicked += (_, _) => Close();
         AcceptButton = _next;
 
-        var footer = new FlowLayoutPanel {
-            Dock = DockStyle.Bottom,
-            FlowDirection = FlowDirection.RightToLeft,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 14, 0, 0),
-        };
-        footer.Controls.Add(_next);
-        footer.Controls.Add(_back);
-        footer.Controls.Add(skip);
-
-        Controls.Add(_body);
-        Controls.Add(_intro);
-        Controls.Add(_title);
-        Controls.Add(_stepLabel);
-        Controls.Add(footer);
+        var skipRow = new Panel { Height = 30, Margin = new Padding(0) };
+        skipRow.Controls.Add(skip);
+        skip.Dock = Loc.Rtl ? DockStyle.Right : DockStyle.Left;
+        var column = DialogTheme.Column();
+        DialogTheme.Row(column, _stepLabel);
+        DialogTheme.Row(column, _title);
+        DialogTheme.Row(column, _intro);
+        DialogTheme.Row(column, _body, fill: true);
+        DialogTheme.Row(column, skipRow);
+        DialogTheme.Row(column, DialogTheme.Footer(_next, _back));
+        Controls.Add(column);
 
         _refresh = new System.Windows.Forms.Timer { Interval = 1000 };
         _refresh.Tick += (_, _) => RefreshRows();
@@ -103,16 +99,35 @@ internal sealed class SetupWizardForm : Form {
         base.Dispose(disposing);
     }
 
+    private void FitBody() {
+        if (_content is { IsDisposed: false } content) {
+            content.Width = _body.ClientSize.Width;
+            _body.SetContentHeight(content.Height);
+        }
+    }
+
+    /// <summary>Puts the step's controls in place; they slide in when moving between steps.</summary>
+    private void ShowBody(Control content) {
+        _content = content;
+        content.Dock = DockStyle.None;
+        content.Location = Point.Empty;
+        content.Width = _body.ClientSize.Width;
+        content.SizeChanged += (_, _) => FitBody();
+        _body.Controls.Add(content);
+        _body.Swap(content, _direction);
+        FitBody();
+    }
+
     private void Go(int step) {
+        _direction = IsHandleCreated ? Math.Sign(step - _step) : 0;
         _step = Math.Clamp(step, 0, StepCount - 1);
         _rows.Clear();
         _testBox = null;
         _testStatus = null;
         _body.SuspendLayout();
-        foreach (Control c in _body.Controls.Cast<Control>().ToList()) {
-            c.Dispose();
-        }
-        _body.Controls.Clear();
+        // Only the step's own controls: the scroller keeps its indicator.
+        _content?.Dispose();
+        _content = null;
         _stepLabel.Text = Loc.F("Step {0} of {1}", _step + 1, StepCount);
         switch (_step) {
             case 0:
@@ -145,7 +160,7 @@ internal sealed class SetupWizardForm : Form {
     }
 
     private void AddChecks(string[] ids) {
-        var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3 };
+        var table = new TableLayoutPanel { AutoSize = true, ColumnCount = 3, MinimumSize = new Size(590, 0) };
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -166,7 +181,7 @@ internal sealed class SetupWizardForm : Form {
             _rows.Add((id, status, fix));
             row++;
         }
-        _body.Controls.Add(table);
+        ShowBody(table);
     }
 
     private void RefreshRows() {
@@ -203,42 +218,36 @@ internal sealed class SetupWizardForm : Form {
 
     private void AddRecordingChoices() {
         var s = _host.Settings;
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        var hold = new RadioButton {
-            AutoSize = true,
-            Text = Loc.F("Hold to talk — hold {0}, speak, release", HotkeyNames.For(s.DictationChord)),
-            Checked = !s.ToggleRecording,
-            Margin = new Padding(0, 4, 0, 4),
+        string key = HotkeyNames.For(s.DictationChord);
+        var card = new GlassStack(card: true);
+        void Add(string text, bool value, Action<bool> changed) {
+            // "Title — what it does": the second half goes under the first.
+            string[] parts = text.Split(" — ", 2);
+            var row = new HudToggleRow { Text = parts[0], Description = parts.Length > 1 ? parts[1] : null };
+            row.SetSilent(value);
+            row.CheckedChanged += (_, _) => changed(row.Checked);
+            card.Add(row, 60);
+        }
+        var mode = new HudSegmented { Items = [Loc.T("Hold to talk"), Loc.T("Press to start/stop")] };
+        mode.SetSilent(s.ToggleRecording ? 1 : 0);
+        var modeRow = new HudSettingRow { Title = Loc.T("Recording mode") };
+        void Describe() => modeRow.Description = Loc.F(mode.SelectedIndex == 0
+            ? "Hold to talk — hold {0}, speak, release" : "Press to start/stop — press {0}, speak, press it again", key).Split(" — ", 2)[^1];
+        Describe();
+        mode.SelectedIndexChanged += (_, _) => {
+            _host.SetToggleRecording(mode.SelectedIndex == 1);
+            Describe();
+            modeRow.Invalidate();
         };
-        var press = new RadioButton {
-            AutoSize = true,
-            Text = Loc.F("Press to start/stop — press {0}, speak, press it again", HotkeyNames.For(s.DictationChord)),
-            Checked = s.ToggleRecording,
-            Margin = new Padding(0, 4, 0, 16),
-        };
-        hold.CheckedChanged += (_, _) => {
-            if (hold.Checked) _host.SetToggleRecording(false);
-        };
-        press.CheckedChanged += (_, _) => {
-            if (press.Checked) _host.SetToggleRecording(true);
-        };
-        flow.Controls.Add(hold);
-        flow.Controls.Add(press);
-        flow.Controls.Add(Check(Loc.T("Auto Clean — remove ums, repeats and false starts before pasting"),
-            s.AutoClean, v => _host.SetAutoClean(v)));
-        flow.Controls.Add(Check(Loc.T("Spoken shortcuts — start with \"ask …\" or \"translate …\" (اسأل / ترجم) to route what you say"),
-            s.VoicePrefixes, v => _host.SetVoicePrefixes(v)));
-        flow.Controls.Add(Check(Loc.T("Keep a History of what I dictate (stored only on this PC)"),
-            s.HistoryEnabled, v => _host.SetHistoryEnabled(v)));
-        flow.Controls.Add(Check(Loc.T("Start EchoType with Windows"),
-            s.StartWithWindows, v => _host.SetStartWithWindows(v)));
-        _body.Controls.Add(flow);
-    }
-
-    private static CheckBox Check(string text, bool value, Action<bool> changed) {
-        var box = new CheckBox { AutoSize = true, Text = text, Checked = value, Margin = new Padding(0, 6, 0, 6), MaximumSize = new Size(620, 0) };
-        box.CheckedChanged += (_, _) => changed(box.Checked);
-        return box;
+        modeRow.SetTrailing(mode, 290);
+        card.Add(modeRow, 60);
+        Add(Loc.T("Auto Clean — remove ums, repeats and false starts before pasting"), s.AutoClean, v => _host.SetAutoClean(v));
+        Add(Loc.T("Spoken shortcuts — start with \"ask …\" or \"translate …\" (اسأل / ترجم) to route what you say"),
+            s.VoicePrefixes, v => _host.SetVoicePrefixes(v));
+        Add(Loc.T("Keep a History of what I dictate (stored only on this PC)"), s.HistoryEnabled, v => _host.SetHistoryEnabled(v));
+        Add(Loc.T("Start EchoType with Windows"), s.StartWithWindows, v => _host.SetStartWithWindows(v));
+        card.Height = HudTheme.Dip(this, 5 * 60 + 12) + 4;
+        ShowBody(card);
     }
 
     private void AddTest() {
@@ -248,29 +257,27 @@ internal sealed class SetupWizardForm : Form {
             ? Loc.F("Press {0}, say a sentence, then press {0} again.", key)
             : Loc.F("Hold {0}, say a sentence, then release.", key))
             + " " + Loc.T("What EchoType hears shows up below (and on the clipboard). Afterwards it pastes into whatever app you're typing in.");
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        var flow = DialogTheme.Column(590);
         _testBox = new TextBox {
             Multiline = true,
             ReadOnly = true,
-            Width = 620,
             Height = 120,
-            ScrollBars = ScrollBars.Vertical,
             Margin = new Padding(0, 0, 0, 8),
         };
         _testStatus = new Label {
             AutoSize = true,
-            MaximumSize = new Size(620, 0),
+            MaximumSize = new Size(584, 0),
             ForeColor = SystemColors.GrayText,
             Text = Loc.T("Waiting for your first dictation…"),
             Margin = new Padding(0, 0, 0, 18),
         };
         var tips = DialogTheme.SupportingText(
             Loc.T("Tips: double-tap the dictation key to cancel. Select text first, then speak an instruction (\"make this shorter\") to rewrite it. Everything you dictate is in History (tray → History…), and Shortcuts → Action palette gives you every action from one key."));
-        tips.MaximumSize = new Size(620, 0);
-        flow.Controls.Add(_testBox);
-        flow.Controls.Add(_testStatus);
-        flow.Controls.Add(tips);
-        _body.Controls.Add(flow);
+        tips.MaximumSize = new Size(584, 0);
+        DialogTheme.Row(flow, _testBox);
+        DialogTheme.Row(flow, _testStatus);
+        DialogTheme.Row(flow, tips);
+        ShowBody(flow);
     }
 
     private void OnTranscript(HistoryEntry entry) {

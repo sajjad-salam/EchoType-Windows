@@ -10,7 +10,7 @@ internal sealed record PaletteAction(string Title, string? Hint, string? Shortcu
 /// a click, a number key (1–9) or a few typed letters away — so you only need to remember one
 /// key. Esc (or clicking elsewhere) closes it without doing anything.
 /// </summary>
-internal sealed class ActionPaletteForm : Form {
+internal sealed class ActionPaletteForm : GlassDialog {
 
     private static ActionPaletteForm? _current;
 
@@ -48,6 +48,8 @@ internal sealed class ActionPaletteForm : Form {
         form.BringToForeground();
     }
 
+    protected override bool FadesOut => false;
+
     private ActionPaletteForm(IReadOnlyList<PaletteAction> actions) {
         _all = actions;
         Text = "EchoType";
@@ -74,7 +76,7 @@ internal sealed class ActionPaletteForm : Form {
             Padding = new Padding(0, 8, 0, 0),
         };
 
-        _list = new ListBox {
+        _list = new GlassList {
             Dock = DockStyle.Fill,
             DrawMode = DrawMode.OwnerDrawFixed,
             ItemHeight = 44,
@@ -106,7 +108,6 @@ internal sealed class ActionPaletteForm : Form {
             _hint.RightToLeft = RightToLeft.Yes;
         }
         DialogTheme.Apply(this);
-        _list.BackColor = HudTheme.Surface;
         Reload();
     }
 

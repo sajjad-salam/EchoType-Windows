@@ -3,12 +3,13 @@ using EchoType.Hotkey;
 namespace EchoType.Ui;
 
 /// <summary>Assigns tap keys that switch the transcription model.</summary>
-internal sealed class ModelShortcutsForm : Form {
+internal sealed class ModelShortcutsForm : GlassDialog {
 
     private readonly Settings _settings;
     private readonly HotkeyMonitor _hotkey;
     private readonly TextBox _chatgptBox;
     private readonly TextBox _geminiBox;
+    private readonly Label _error = DialogTheme.ErrorLine();
     private int _chatgptVk;
     private int _geminiVk;
 
@@ -27,7 +28,8 @@ internal sealed class ModelShortcutsForm : Form {
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Font;
         Font = SystemFonts.MessageBoxFont;
-        ClientSize = new Size(460, 340);
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(14);
 
         _chatgptBox = CaptureBox(() => _chatgptVk);
@@ -47,42 +49,22 @@ internal sealed class ModelShortcutsForm : Form {
         AcceptButton = save;
         CancelButton = cancel;
 
-        var buttons = new FlowLayoutPanel {
-            Dock = DockStyle.Bottom,
-            FlowDirection = FlowDirection.RightToLeft,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 12, 0, 0),
-        };
-        buttons.Controls.Add(cancel);
-        buttons.Controls.Add(save);
-
-        var body = new TableLayoutPanel {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 2,
-        };
-        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        body.Controls.Add(Field(
-            Loc.T("Switch to ChatGPT"),
-            _chatgptBox,
-            () => {
+        var column = DialogTheme.Column(440);
+        DialogTheme.Field(column, Loc.T("Switch to ChatGPT"),
+            WithClear(_chatgptBox, () => {
                 _chatgptVk = 0;
                 _chatgptBox.Text = HotkeyLabel(0);
-            },
-            Loc.T("Click the box, then press the key. A tap switches to ChatGPT. Clear removes the shortcut.")), 0, 0);
-        body.Controls.Add(Field(
-            Loc.T("Switch to Gemini"),
-            _geminiBox,
-            () => {
+            }),
+            Loc.T("Click the box, then press the key. A tap switches to ChatGPT. Clear removes the shortcut."));
+        DialogTheme.Field(column, Loc.T("Switch to Gemini"),
+            WithClear(_geminiBox, () => {
                 _geminiVk = 0;
                 _geminiBox.Text = HotkeyLabel(0);
-            },
-            Loc.T("Click the box, then press the key. A tap switches to Gemini. Custom commands keep using whichever model is selected.")), 0, 1);
-
-        Controls.Add(body);
-        Controls.Add(buttons);
+            }),
+            Loc.T("Click the box, then press the key. A tap switches to Gemini. Custom commands keep using whichever model is selected."));
+        DialogTheme.Row(column, _error);
+        DialogTheme.Row(column, DialogTheme.Footer(save, cancel));
+        Controls.Add(column);
         Loc.ApplyTo(this);
         DialogTheme.Apply(this);
         DialogTheme.Primary(save);
@@ -110,44 +92,16 @@ internal sealed class ModelShortcutsForm : Form {
         box.Tag = assign;
     }
 
-    private static TableLayoutPanel Field(string title, TextBox field, Action clear, string hint) {
-        var row = new TableLayoutPanel {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 2,
-            RowCount = 1,
-            Margin = new Padding(0),
-        };
+    private static TableLayoutPanel WithClear(TextBox field, Action clear) {
+        var row = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        field.Margin = new Padding(0, 0, 8, 0);
+        field.Margin = new Padding(0);
         row.Controls.Add(field, 0, 0);
-        var clearButton = new Button { Text = Loc.T("Clear"), AutoSize = true, Margin = new Padding(0) };
-        clearButton.Click += (_, _) => clear();
-        row.Controls.Add(clearButton, 1, 0);
-
-        var panel = new TableLayoutPanel {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 1,
-            Margin = new Padding(0, 0, 0, 12),
-        };
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.Controls.Add(new Label {
-            Text = title,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 4),
-        }, 0, 0);
-        panel.Controls.Add(row, 0, 1);
-        panel.Controls.Add(new Label {
-            Text = hint,
-            AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-            Margin = new Padding(0, 4, 0, 0),
-        }, 0, 2);
-        return panel;
+        var button = new Button { Text = Loc.T("Clear"), AutoSize = true, Anchor = AnchorStyles.None, Margin = new Padding(6, 0, 6, 0) };
+        button.Click += (_, _) => clear();
+        row.Controls.Add(button, 1, 0);
+        return row;
     }
 
     protected override void OnShown(EventArgs e) {
@@ -176,10 +130,10 @@ internal sealed class ModelShortcutsForm : Form {
     }
 
     private void TrySave() {
+        _error.Text = "";
         if (_chatgptVk != 0 && _chatgptVk == _geminiVk) {
-            MessageBox.Show(this, Loc.T("ChatGPT and Gemini cannot share the same shortcut."),
-                "EchoType", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _chatgptBox.Focus();
+            GlassInput.Reject(_chatgptBox);
+            _error.Text = Loc.T("ChatGPT and Gemini cannot share the same shortcut.");
             return;
         }
 
@@ -195,13 +149,13 @@ internal sealed class ModelShortcutsForm : Form {
         Close();
     }
 
-    private bool ShowConflict(int vk, int[] ignore, Control focus) {
+    private bool ShowConflict(int vk, int[] ignore, TextBox focus) {
         string? message = HotkeyConflicts.Message(vk, _settings, ignore);
         if (message == null) {
             return false;
         }
-        MessageBox.Show(this, message, "EchoType", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        focus.Focus();
+        GlassInput.Reject(focus);
+        _error.Text = message;
         return true;
     }
 

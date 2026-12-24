@@ -3,13 +3,14 @@ using EchoType.Hotkey;
 namespace EchoType.Ui;
 
 /// <summary>Add/edit a custom command: recording key plus one or more action buttons.</summary>
-internal sealed class CommandEditorForm : Form {
+internal sealed class CommandEditorForm : GlassDialog {
 
     private readonly Settings _settings;
     private readonly HotkeyMonitor _hotkey;
     private readonly TextBox _nameBox;
     private readonly TextBox _hotkeyBox;
-    private readonly FlowLayoutPanel _actions;
+    private readonly GlassStack _actions = new(card: false);
+    private readonly Label _error;
     private readonly Button _addAction;
     private HotkeyChord _chord;
 
@@ -34,15 +35,15 @@ internal sealed class CommandEditorForm : Form {
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Font;
         Font = SystemFonts.MessageBoxFont;
-        ClientSize = new Size(560, 560);
-        MinimumSize = new Size(520, 460);
-        Padding = new Padding(14);
+        ClientSize = new Size(560, 720);
+        MinimumSize = new Size(440, 560);
 
-        _nameBox = new TextBox { Dock = DockStyle.Top, Text = draft.Name };
+        _nameBox = new TextBox { Text = draft.Name };
         _hotkeyBox = new TextBox {
-            Dock = DockStyle.Top,
             ReadOnly = true,
             Text = HotkeyLabel(_chord),
+            TextAlign = HorizontalAlignment.Center,
+            Font = HudTheme.BodyBold,
         };
         _hotkeyBox.GotFocus += (_, _) => {
             _hotkeyBox.BackColor = HudTheme.InfoWash;
@@ -58,67 +59,32 @@ internal sealed class CommandEditorForm : Form {
             _hotkeyBox.BackColor = HudTheme.Surface;
             _hotkeyBox.Text = HotkeyLabel(_chord);
         };
+        _error = DialogTheme.ErrorLine();
+        _nameBox.TextChanged += (_, _) => _error.Text = "";
+        _hotkeyBox.TextChanged += (_, _) => _error.Text = "";
 
-        _actions = new FlowLayoutPanel {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoScroll = true,
-            Padding = new Padding(0, 0, 8, 0),
-        };
-
-        _addAction = new Button { Text = Loc.T("Add button"), AutoSize = true };
+        _addAction = new Button { Text = "+  " + Loc.T("Add button"), Height = 42, Margin = new Padding(0, 0, 0, 12) };
         _addAction.Click += (_, _) => AddAction(new CommandButton(), focus: true);
 
-        var save = new Button { Text = Loc.T("Save"), AutoSize = true };
-        var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel, AutoSize = true };
+        var save = new Button { Text = Loc.T("Save") };
+        var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel };
         save.Click += (_, _) => TrySave();
         AcceptButton = save;
         CancelButton = cancel;
 
-        var buttons = new FlowLayoutPanel {
-            Dock = DockStyle.Bottom,
-            FlowDirection = FlowDirection.RightToLeft,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 12, 0, 0),
-        };
-        buttons.Controls.Add(cancel);
-        buttons.Controls.Add(save);
-
-        var addRow = new FlowLayoutPanel {
-            Dock = DockStyle.Bottom,
-            FlowDirection = FlowDirection.LeftToRight,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 4, 0, 0),
-        };
-        addRow.Controls.Add(_addAction);
-
-        var body = new TableLayoutPanel {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-        };
-        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        body.Controls.Add(Field(Loc.T("Name"), _nameBox), 0, 0);
-        body.Controls.Add(Field(
-            settings.ToggleRecording ? Loc.T("Recording shortcut") : Loc.T("Hold-to-talk shortcut"),
-            _hotkeyBox,
+        var column = DialogTheme.Column();
+        DialogTheme.Field(column, Loc.T("Name"), _nameBox);
+        DialogTheme.Field(column, settings.ToggleRecording ? Loc.T("Recording shortcut") : Loc.T("Hold-to-talk shortcut"), _hotkeyBox,
             settings.ToggleRecording
                 ? Loc.T("Click the box, then press one, two, or three keys (for example F8, Ctrl+Space, or Ctrl+Shift+Space). That shortcut is reserved while EchoType runs.")
-                : Loc.T("Click the box, then hold one, two, or three keys (for example F8, Ctrl+Space, or Ctrl+Shift+Space). That shortcut is reserved while EchoType runs.")), 0, 1);
-        body.Controls.Add(Field(
-            Loc.T("Buttons"),
-            _actions,
+                : Loc.T("Click the box, then hold one, two, or three keys (for example F8, Ctrl+Space, or Ctrl+Shift+Space). That shortcut is reserved while EchoType runs."));
+        DialogTheme.Field(column, Loc.T("Buttons"), _actions,
             Loc.T("A command can be one button or a group. After you dictate, EchoType runs a single button immediately, or shows the group so you can pick. The transcription is appended after each prompt. Put {transcript} anywhere to place it yourself. Highlighted text is included automatically (or use {selection})."),
-            fill: true), 0, 2);
-
-        Controls.Add(body);
-        Controls.Add(addRow);
-        Controls.Add(buttons);
+            fill: true);
+        DialogTheme.Row(column, _addAction);
+        DialogTheme.Row(column, _error);
+        DialogTheme.Row(column, DialogTheme.Footer(save, cancel));
+        Controls.Add(column);
 
         var seed = draft.Buttons.Count > 0 ? draft.Buttons : [new CommandButton { Prompt = draft.Prompt }];
         foreach (var button in seed) {
@@ -130,91 +96,46 @@ internal sealed class CommandEditorForm : Form {
         DialogTheme.Primary(save);
     }
 
+    private List<ActionRow> ActionRows => _actions.Rows.OfType<ActionRow>().ToList();
+
     private void AddAction(CommandButton button, bool focus) {
-        if (_actions.Controls.Count >= CustomCommand.MaxButtons) {
+        if (ActionRows.Count >= CustomCommand.MaxButtons) {
             return;
         }
         var row = new ActionRow(button, RemoveAction);
-        row.Width = Math.Max(200, _actions.ClientSize.Width - 24);
-        _actions.Controls.Add(row);
+        _actions.Add(row, ActionRow.HeightDip);
         SyncAddEnabled();
         if (focus) {
+            DialogTheme.Restyle(this);
+            _error.Text = "";
             row.FocusName();
         }
     }
 
     private void RemoveAction(ActionRow row) {
-        if (_actions.Controls.Count <= 1) {
-            MessageBox.Show(this, Loc.T("A command needs at least one button."), "EchoType",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (ActionRows.Count <= 1) {
+            _error.Text = Loc.T("A command needs at least one button.");
             return;
         }
-        _actions.Controls.Remove(row);
-        row.Dispose();
-        SyncAddEnabled();
+        // Deferred: this disposes the button that is being clicked.
+        BeginInvoke(() => {
+            _actions.Remove(row);
+            SyncAddEnabled();
+        });
     }
 
     private void SyncAddEnabled() {
-        _addAction.Enabled = _actions.Controls.Count < CustomCommand.MaxButtons;
-        int n = 1;
-        foreach (Control control in _actions.Controls) {
-            if (control is ActionRow row) {
-                row.SetIndex(n++);
-            }
+        var rows = ActionRows;
+        _addAction.Enabled = rows.Count < CustomCommand.MaxButtons;
+        for (int i = 0; i < rows.Count; i++) {
+            rows[i].SetIndex(i + 1);
         }
-    }
-
-    private static TableLayoutPanel Field(string title, Control field, string? hint = null, bool fill = false) {
-        var panel = new TableLayoutPanel {
-            Dock = DockStyle.Fill,
-            AutoSize = !fill,
-            ColumnCount = 1,
-            Margin = new Padding(0, 0, 0, 10),
-        };
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(fill ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
-        if (hint != null) {
-            panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        }
-        panel.Controls.Add(new Label {
-            Text = title,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 4),
-        }, 0, 0);
-        field.Dock = DockStyle.Fill;
-        field.Margin = new Padding(0);
-        panel.Controls.Add(field, 0, 1);
-        if (hint != null) {
-            panel.Controls.Add(new Label {
-                Text = hint,
-                AutoSize = true,
-                ForeColor = SystemColors.GrayText,
-                Margin = new Padding(0, 4, 0, 0),
-            }, 0, 2);
-        }
-        return panel;
     }
 
     protected override void OnShown(EventArgs e) {
         base.OnShown(e);
         _hotkey.ChordCaptured += OnChordCaptured;
-        ResizeActionRows();
         _nameBox.Select();
-    }
-
-    protected override void OnResize(EventArgs e) {
-        base.OnResize(e);
-        ResizeActionRows();
-    }
-
-    private void ResizeActionRows() {
-        if (_actions is not { IsHandleCreated: true }) {
-            return;
-        }
-        int width = Math.Max(200, _actions.ClientSize.Width - 24);
-        foreach (Control control in _actions.Controls) {
-            control.Width = width;
-        }
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e) {
@@ -232,36 +153,35 @@ internal sealed class CommandEditorForm : Form {
         _hotkeyBox.Text = HotkeyNames.For(_chord);
     }
 
+    private void RejectHotkey(string message) {
+        // Taking the focus rewrites the box, which clears the message; so the message goes last.
+        GlassInput.Reject(_hotkeyBox);
+        _error.Text = message;
+    }
+
     private void TrySave() {
         if (_chord.IsEmpty) {
-            MessageBox.Show(this, Loc.T("Press a recording shortcut first (one to three keys)."), "EchoType",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _hotkeyBox.Focus();
+            RejectHotkey(Loc.T("Press a recording shortcut first (one to three keys)."));
             return;
         }
         string? conflict = HotkeyConflicts.Message(_chord, _settings, Result.Chord);
         if (conflict != null) {
-            MessageBox.Show(this, conflict, "EchoType", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _hotkeyBox.Focus();
+            RejectHotkey(conflict);
             return;
         }
 
         var buttons = new List<CommandButton>();
-        foreach (Control control in _actions.Controls) {
-            if (control is ActionRow row) {
-                var button = row.ToButton();
-                if (string.IsNullOrWhiteSpace(button.Prompt)) {
-                    MessageBox.Show(this, Loc.T("Each button needs a prompt to send with the transcription."), "EchoType",
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    row.FocusPrompt();
-                    return;
-                }
-                buttons.Add(button);
+        foreach (var row in ActionRows) {
+            var button = row.ToButton();
+            if (string.IsNullOrWhiteSpace(button.Prompt)) {
+                _error.Text = Loc.T("Each button needs a prompt to send with the transcription.");
+                row.RejectPrompt();
+                return;
             }
+            buttons.Add(button);
         }
         if (buttons.Count == 0) {
-            MessageBox.Show(this, Loc.T("Add at least one button."), "EchoType",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _error.Text = Loc.T("Add at least one button.");
             return;
         }
 
@@ -276,7 +196,10 @@ internal sealed class CommandEditorForm : Form {
     private static string HotkeyLabel(HotkeyChord chord) =>
         chord.IsEmpty ? Loc.T("Click here, then press up to 3 keys") : HotkeyNames.For(chord);
 
-    private sealed class ActionRow : Panel {
+    /// <summary>One button of the command on its own card: a label and the prompt it sends.</summary>
+    private sealed class ActionRow : GlassPanel {
+
+        public const int HeightDip = 236;
 
         private readonly Label _title;
         private readonly TextBox _nameBox;
@@ -285,71 +208,35 @@ internal sealed class CommandEditorForm : Form {
 
         public ActionRow(CommandButton button, Action<ActionRow> remove) {
             _id = string.IsNullOrEmpty(button.Id) ? Guid.NewGuid().ToString("N") : button.Id;
-            Height = 148;
-            Margin = new Padding(0, 0, 0, 8);
-            Padding = new Padding(8);
-            BorderStyle = BorderStyle.FixedSingle;
+            Padding = new Padding(16, 10, 16, 14);
+            Decorate += g => Glass.Draw(g, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), HudTheme.DipF(this, 20));
 
-            _title = new Label {
-                AutoSize = true,
-                Text = Loc.T("Button"),
-                Margin = new Padding(0),
-            };
-            var removeButton = new Button {
-                Text = Loc.T("Remove"),
-                AutoSize = true,
-                Margin = new Padding(0),
-            };
+            _title = new Label { AutoSize = true, Text = Loc.T("Button"), Font = HudTheme.BodyBold, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            var removeButton = new Button { Text = Loc.T("Remove"), AutoSize = true, Margin = new Padding(0) };
             removeButton.Click += (_, _) => remove(this);
-
-            var header = new TableLayoutPanel {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                ColumnCount = 2,
-                Margin = new Padding(0, 0, 0, 4),
-            };
+            var header = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 0, 0, 8) };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             header.Controls.Add(_title, 0, 0);
             header.Controls.Add(removeButton, 1, 0);
 
-            _nameBox = new TextBox {
-                Dock = DockStyle.Top,
-                Text = button.Name,
-            };
+            _nameBox = new TextBox { Text = button.Name, PlaceholderText = Loc.T("Label"), AccessibleName = Loc.T("Label"), Margin = new Padding(0, 0, 0, 8) };
             _promptBox = new TextBox {
-                Dock = DockStyle.Fill,
-                Multiline = true,
-                ScrollBars = ScrollBars.Vertical,
-                AcceptsReturn = true,
-                Text = button.Prompt,
+                Multiline = true, AcceptsReturn = true, Text = button.Prompt.ReplaceLineEndings(),
+                PlaceholderText = Loc.T("Prompt"), AccessibleName = Loc.T("Prompt"), Margin = new Padding(0),
             };
-
-            var nameLabel = new Label {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                Text = Loc.T("Label"),
-                Margin = new Padding(0, 0, 0, 2),
-            };
-            var promptLabel = new Label {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                Text = Loc.T("Prompt"),
-                Margin = new Padding(0, 6, 0, 2),
-            };
-
-            Controls.Add(_promptBox);
-            Controls.Add(promptLabel);
-            Controls.Add(_nameBox);
-            Controls.Add(nameLabel);
-            Controls.Add(header);
+            var column = DialogTheme.Column();
+            DialogTheme.Row(column, header);
+            DialogTheme.Row(column, _nameBox);
+            DialogTheme.Row(column, _promptBox, fill: true);
+            Controls.Add(column);
         }
 
         public void SetIndex(int index) => _title.Text = Loc.F("Button {0}", index);
 
         public void FocusName() => _nameBox.Select();
 
-        public void FocusPrompt() => _promptBox.Select();
+        public void RejectPrompt() => GlassInput.Reject(_promptBox);
 
         public CommandButton ToButton() => new() {
             Id = _id,

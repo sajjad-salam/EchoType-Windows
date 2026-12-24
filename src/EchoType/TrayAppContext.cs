@@ -373,7 +373,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         DropTranslateSelectionChordIfTaken();
         DropAddWordReplacementChordIfTaken();
         if (!_hotkey.Start(CollectHotkeys(), CollectTapHotkeys(), _marshal)) {
-            MessageBox.Show(Loc.T("EchoType could not install its global keyboard hook."), "EchoType",
+            GlassMessage.Show(Loc.T("EchoType could not install its global keyboard hook."), "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         _hotkey.HoldStart += OnHoldStart;
@@ -582,7 +582,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             NotifyUi();
         } catch (Exception ex) {
             Log.Write("translation key settings: " + ex.GetType().Name);
-            MessageBox.Show(Loc.F("Could not open the {0} API key settings.", name), "EchoType",
+            GlassMessage.Show(Loc.F("Could not open the {0} API key settings.", name), "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _translationKeyUiOpen = false;
@@ -607,7 +607,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             NotifyUi();
         } catch (Exception ex) {
             Log.Write("clean prompt ui: " + ex);
-            MessageBox.Show("Could not open the Auto Clean prompt: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open the Auto Clean prompt: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _cleanPromptUiOpen = false;
@@ -643,7 +643,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             NotifyUi();
         } catch (Exception ex) {
             Log.Write("word replacements ui: " + ex);
-            MessageBox.Show("Could not open Word replacements: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Word replacements: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _wordReplacementsUiOpen = false;
@@ -682,7 +682,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             ShowBalloon(Loc.F("Saved. Type {0} then Space.", form.Result.Trigger), OverlayKind.Success);
         } catch (Exception ex) {
             Log.Write("text shortcuts ui: " + ex);
-            MessageBox.Show("Could not open Text shortcuts: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Text shortcuts: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _textShortcutsUiOpen = false;
@@ -691,9 +691,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
 
     private void DeleteTextShortcut(TextShortcut shortcut) {
         IWin32Window? owner = _window is { Visible: true, IsDisposed: false } ? _window : null;
-        var options = Loc.Rtl ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : 0;
-        if (MessageBox.Show(owner, Loc.F("Delete “{0}”?", shortcut.Trigger), Loc.T("Text shortcuts"),
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2, options) != DialogResult.Yes) {
+        if (!GlassMessage.ConfirmDelete(owner, Loc.F("Delete “{0}”?", shortcut.Trigger))) {
             return;
         }
         if (_settings.TextShortcuts.Remove(shortcut)) {
@@ -771,7 +769,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             openFullList = form.OpenFullList;
         } catch (Exception ex) {
             Log.Write("add word replacement ui: " + ex);
-            MessageBox.Show("Could not open Add word replacement: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Add word replacement: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _wordReplacementsUiOpen = false;
@@ -828,7 +826,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             NotifyUi();
         } catch (Exception ex) {
             Log.Write("workspace modes ui: " + ex);
-            MessageBox.Show("Could not open Workspace modes: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Workspace modes: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _workspaceModesUiOpen = false;
@@ -853,7 +851,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             NotifyUi();
         } catch (Exception ex) {
             Log.Write("app profiles ui: " + ex);
-            MessageBox.Show("Could not open Per-app profiles: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Per-app profiles: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _appProfilesUiOpen = false;
@@ -3390,7 +3388,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             }
         } catch (Exception ex) {
             Log.Write("shortcut ui: " + ex);
-            MessageBox.Show("Could not open Auto Enter shortcut settings: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Auto Enter shortcut settings: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _commandsUiOpen = false;
@@ -3490,7 +3488,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             }
         } catch (Exception ex) {
             Log.Write("translate-selection shortcut ui: " + ex);
-            MessageBox.Show("Could not open Translate selection shortcut settings: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Translate selection shortcut settings: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _commandsUiOpen = false;
@@ -3521,7 +3519,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             }
         } catch (Exception ex) {
             Log.Write("translate shortcut ui: " + ex);
-            MessageBox.Show("Could not open Translate shortcut settings: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Translate shortcut settings: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _commandsUiOpen = false;
@@ -3570,7 +3568,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             }
         } catch (Exception ex) {
             Log.Write("model-window shortcut ui: " + ex);
-            MessageBox.Show("Could not open model window shortcut settings: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open model window shortcut settings: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _commandsUiOpen = false;
@@ -3603,7 +3601,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             }
         } catch (Exception ex) {
             Log.Write("ask-model shortcut ui: " + ex);
-            MessageBox.Show("Could not open Ask model shortcut settings: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open Ask model shortcut settings: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _commandsUiOpen = false;
@@ -3633,7 +3631,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             }
         } catch (Exception ex) {
             Log.Write("model shortcut ui: " + ex);
-            MessageBox.Show("Could not open model shortcut settings: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open model shortcut settings: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _commandsUiOpen = false;
@@ -3934,7 +3932,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             RebuildCommandsMenu();
         } catch (Exception ex) {
             Log.Write("commands ui: " + ex);
-            MessageBox.Show("Could not open custom commands: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open custom commands: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         } finally {
             _commandsUiOpen = false;
@@ -3955,7 +3953,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
                 UseShellExecute = true,
             });
         } catch (Exception ex) {
-            MessageBox.Show("Could not open log: " + ex.Message, "EchoType",
+            GlassMessage.Show("Could not open log: " + ex.Message, "EchoType",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }

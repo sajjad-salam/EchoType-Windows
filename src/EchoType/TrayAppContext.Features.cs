@@ -710,7 +710,7 @@ internal sealed partial class TrayAppContext {
             ShowBalloon(Loc.T("That file isn't an EchoType settings file."), OverlayKind.Error);
             return;
         }
-        var choice = MessageBox.Show(owner,
+        var choice = GlassMessage.Show(owner,
             Loc.T("Merge the file's custom commands, word replacements, text shortcuts, workspace modes and per-app profiles into yours?")
             + "\n\n" + Loc.T("Yes: also take its preferences (recording mode, Auto Clean, models for cleaning and Ask, languages, toggles).")
             + "\n" + Loc.T("No: lists only. Shortcuts that clash with yours are left unassigned."),

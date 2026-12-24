@@ -7,7 +7,7 @@ namespace EchoType.Ui;
 /// opened by the Add word replacement shortcut (pre-filled with the selected word)
 /// or the tray menu. Enter saves, Esc cancels.
 /// </summary>
-internal sealed class QuickWordReplacementForm : Form {
+internal sealed class QuickWordReplacementForm : GlassDialog {
 
     private readonly TextBox _from;
     private readonly TextBox _to;
@@ -20,10 +20,11 @@ internal sealed class QuickWordReplacementForm : Form {
     /// <summary>True when the user clicked "All replacements…" instead of saving.</summary>
     public bool OpenFullList { get; private set; }
 
-    public QuickWordReplacementForm(IReadOnlyList<WordReplacement> rules, string? from) {
+    /// <param name="editing">The rule being changed when opened from the full list; then there is no link to it.</param>
+    public QuickWordReplacementForm(IReadOnlyList<WordReplacement> rules, string? from, WordReplacement? editing = null, bool inList = false) {
         _rules = rules;
 
-        Text = Loc.T("Add word replacement");
+        Text = Loc.T(editing != null ? "Edit rule" : inList ? "Add rule" : "Add word replacement");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -36,69 +37,38 @@ internal sealed class QuickWordReplacementForm : Form {
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(14);
 
-        var layout = new TableLayoutPanel {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 2,
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-
-        _from = new TextBox { Dock = DockStyle.Fill, Text = from ?? "" };
-        _to = new TextBox { Dock = DockStyle.Fill };
+        _from = new TextBox { Text = from ?? "" };
+        _to = new TextBox { Text = editing?.To ?? "" };
         _from.TextChanged += (_, _) => UpdateStatus();
-        _to.TextChanged += (_, _) => UpdateStatus();
-        _status = new Label {
-            AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-            Margin = new Padding(3, 6, 3, 0),
-            MaximumSize = new Size(420, 0),
-        };
+        _status = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, UseMnemonic = false, Margin = new Padding(3, 0, 3, 14) };
 
-        layout.Controls.Add(FieldLabel(Loc.T("Model writes")), 0, 0);
-        layout.Controls.Add(_from, 1, 0);
-        layout.Controls.Add(FieldLabel(Loc.T("Replace with")), 0, 1);
-        layout.Controls.Add(_to, 1, 1);
-        layout.Controls.Add(_status, 0, 2);
-        layout.SetColumnSpan(_status, 2);
-
-        var add = new Button { Text = Loc.T("Add"), AutoSize = true };
-        var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel, AutoSize = true };
-        var all = new LinkLabel { Text = Loc.T("All replacements…"), AutoSize = true, Margin = new Padding(3, 8, 24, 3) };
+        var add = new Button { Text = Loc.T(editing != null ? "Save" : "Add") };
+        var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel };
         add.Click += (_, _) => Save();
-        all.LinkClicked += (_, _) => {
-            OpenFullList = true;
-            DialogResult = DialogResult.Cancel;
-            Close();
-        };
         AcceptButton = add;
         CancelButton = cancel;
 
-        var buttons = new FlowLayoutPanel {
-            Dock = DockStyle.Bottom,
-            FlowDirection = FlowDirection.RightToLeft,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 12, 0, 0),
-        };
-        buttons.Controls.Add(cancel);
-        buttons.Controls.Add(add);
-        buttons.Controls.Add(all);
+        var column = DialogTheme.Column(380);
+        DialogTheme.Field(column, Loc.T("Model writes"), _from);
+        DialogTheme.Field(column, Loc.T("Replace with"), _to);
+        DialogTheme.Row(column, _status);
+        if (!inList) {
+            var all = new LinkLabel { Text = Loc.T("All replacements…"), AutoSize = true, Margin = new Padding(3, 0, 3, 14) };
+            all.LinkClicked += (_, _) => {
+                OpenFullList = true;
+                DialogResult = DialogResult.Cancel;
+                Close();
+            };
+            DialogTheme.Row(column, all);
+        }
+        DialogTheme.Row(column, DialogTheme.Footer(add, cancel));
 
-        Controls.Add(layout);
-        Controls.Add(buttons);
+        Controls.Add(column);
         Loc.ApplyTo(this);
         DialogTheme.Apply(this);
         DialogTheme.Primary(add);
         UpdateStatus();
     }
-
-    private static Label FieldLabel(string text) => new() {
-        Text = text,
-        AutoSize = true,
-        Anchor = AnchorStyles.Left | AnchorStyles.Right,
-        Margin = new Padding(3, 6, 10, 3),
-    };
 
     protected override void OnShown(EventArgs e) {
         base.OnShown(e);
@@ -137,7 +107,7 @@ internal sealed class QuickWordReplacementForm : Form {
 
     private void Save() {
         if (From.Length == 0) {
-            _from.Select();
+            GlassInput.Reject(_from);
             return;
         }
         DialogResult = DialogResult.OK;

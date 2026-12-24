@@ -721,6 +721,7 @@ internal sealed class HudCaptionButton : LiquidControl {
 
     public enum Glyph {
         Minimize,
+        Maximize,
         Close,
     }
 
@@ -750,6 +751,9 @@ internal sealed class HudCaptionButton : LiquidControl {
         float s = disc.Width * 0.16f;
         if (Icon == Glyph.Minimize) {
             g.DrawLine(pen, cx - s, cy, cx + s, cy);
+        } else if (Icon == Glyph.Maximize) {
+            using var box = HudTheme.Rounded(new RectangleF(cx - s, cy - s, s * 2, s * 2), s * 0.4f);
+            g.DrawPath(pen, box);
         } else {
             g.DrawLine(pen, cx - s, cy - s, cx + s, cy + s);
             g.DrawLine(pen, cx + s, cy - s, cx - s, cy + s);
@@ -1038,6 +1042,10 @@ internal sealed class HudLinkRow : LiquidControl {
 /// <summary>One text shortcut: the word you type, what it becomes, and a bin. Click anywhere else to edit.</summary>
 internal sealed class HudTextShortcutRow : LiquidControl {
 
+    /// <summary>The preview is the app's own wording, so it reads in the interface's direction.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool InterfaceText { get; set; }
+
     private readonly string _trigger;
     private readonly string _preview;
     private bool _overDelete;
@@ -1067,7 +1075,7 @@ internal sealed class HudTextShortcutRow : LiquidControl {
     /// <summary>Reads in the text's own direction, but always starts beside the word.</summary>
     private TextFormatFlags PreviewFlags(TextFormatFlags flags) {
         // With RightToLeft set, GDI swaps the meaning of Left and Right.
-        bool rtl = ArabicFont.StartsRightToLeft(_preview) || Loc.Rtl && !_preview.Any(char.IsLetter);
+        bool rtl = InterfaceText ? Loc.Rtl : ArabicFont.StartsRightToLeft(_preview) || Loc.Rtl && !_preview.Any(char.IsLetter);
         flags |= rtl ? TextFormatFlags.RightToLeft : 0;
         return Loc.Rtl ? flags | TextFormatFlags.Right : flags;
     }
@@ -1103,13 +1111,13 @@ internal sealed class HudTextShortcutRow : LiquidControl {
 
     protected override void Draw(Graphics g) {
         const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-        int textW = TextRenderer.MeasureText(g, _trigger, _triggerFont, Size.Empty, flags).Width;
-        int chipW = Math.Clamp(textW + HudTheme.Dip(this, 28), HudTheme.Dip(this, 64), Math.Max(HudTheme.Dip(this, 64), Width * 2 / 5));
+        int textW = TextRenderer.MeasureText(g, _trigger, _triggerFont, Size.Empty, flags & ~(TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding)).Width;
+        int chipW = Math.Clamp(textW + HudTheme.Dip(this, 28), HudTheme.Dip(this, 64), Math.Max(HudTheme.Dip(this, 64), Width / 2));
         int chipH = HudTheme.Dip(this, 34);
         var chip = Loc.Mirror(new Rectangle(0, (Height - chipH) / 2, chipW, chipH), Width);
         Glass.DrawAccent(g, Scaled(chip, 1 - 0.03f * Press.Value, 1 - 0.05f * Press.Value), chipH / 2f, 0.08f * Math.Clamp(Hover.Value, 0, 1));
         TextRenderer.DrawText(g, _trigger, _triggerFont, Rectangle.Inflate(chip, -HudTheme.Dip(this, 8), 0), HudTheme.OnAccent,
-            Loc.Flags(flags | TextFormatFlags.HorizontalCenter));
+            flags | TextFormatFlags.HorizontalCenter | (ArabicFont.StartsRightToLeft(_trigger) ? TextFormatFlags.RightToLeft : 0));
 
         int left = chipW + HudTheme.Dip(this, 14);
         var bin = DeleteBounds();

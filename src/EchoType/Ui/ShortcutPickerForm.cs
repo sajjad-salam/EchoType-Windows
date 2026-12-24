@@ -6,7 +6,7 @@ namespace EchoType.Ui;
 /// Captures a reserved shortcut, or clears it. Single-key mode is used for Auto Enter,
 /// Ask model, and the model window; chord mode (1–3 keys) for Translate.
 /// </summary>
-internal sealed class ShortcutPickerForm : Form {
+internal sealed class ShortcutPickerForm : GlassDialog {
 
     private readonly Settings _settings;
     private readonly HotkeyMonitor _hotkey;
@@ -14,6 +14,7 @@ internal sealed class ShortcutPickerForm : Form {
     private readonly bool _chordMode;
     private readonly HotkeyChord _ignoreChord;
     private readonly TextBox _hotkeyBox;
+    private readonly Label _error;
     private int _hotkeyVk;
     private HotkeyChord _chord;
 
@@ -71,12 +72,15 @@ internal sealed class ShortcutPickerForm : Form {
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Font;
         Font = SystemFonts.MessageBoxFont;
-        ClientSize = new Size(440, 250);
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(14);
 
         _hotkeyBox = new TextBox {
             Dock = DockStyle.Top,
             ReadOnly = true,
+            TextAlign = HorizontalAlignment.Center,
+            Font = HudTheme.Caption,
             Text = CurrentLabel(),
         };
         _hotkeyBox.GotFocus += (_, _) => {
@@ -97,6 +101,9 @@ internal sealed class ShortcutPickerForm : Form {
             _hotkeyBox.Text = CurrentLabel();
         };
 
+        _error = DialogTheme.ErrorLine();
+        _hotkeyBox.TextChanged += (_, _) => _error.Text = "";
+
         var save = new Button { Text = Loc.T("Save"), AutoSize = true };
         var clear = new Button { Text = Loc.T("Clear"), AutoSize = true };
         var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel, AutoSize = true };
@@ -109,60 +116,15 @@ internal sealed class ShortcutPickerForm : Form {
         AcceptButton = save;
         CancelButton = cancel;
 
-        var buttons = new FlowLayoutPanel {
-            Dock = DockStyle.Bottom,
-            FlowDirection = FlowDirection.RightToLeft,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 12, 0, 0),
-        };
-        buttons.Controls.Add(cancel);
-        buttons.Controls.Add(save);
-        buttons.Controls.Add(clear);
-
-        var body = new TableLayoutPanel {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 1,
-        };
-        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        body.Controls.Add(Field(
-            fieldLabel ?? Loc.T("Toggle key"),
-            _hotkeyBox,
-            hint ?? Loc.T("Click the box, then press the key that should turn Auto Enter on or off. EchoType reserves that key while it is running. Clear removes the shortcut.")), 0, 0);
-
-        Controls.Add(body);
-        Controls.Add(buttons);
+        var column = DialogTheme.Column(420);
+        DialogTheme.Field(column, fieldLabel ?? Loc.T("Toggle key"), _hotkeyBox,
+            hint ?? Loc.T("Click the box, then press the key that should turn Auto Enter on or off. EchoType reserves that key while it is running. Clear removes the shortcut."));
+        DialogTheme.Row(column, _error);
+        DialogTheme.Row(column, DialogTheme.Footer(save, clear, cancel));
+        Controls.Add(column);
         Loc.ApplyTo(this);
         DialogTheme.Apply(this);
         DialogTheme.Primary(save);
-    }
-
-    private static TableLayoutPanel Field(string title, Control field, string hint) {
-        var panel = new TableLayoutPanel {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            ColumnCount = 1,
-            Margin = new Padding(0),
-        };
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.Controls.Add(new Label {
-            Text = title,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 4),
-        }, 0, 0);
-        field.Dock = DockStyle.Fill;
-        field.Margin = new Padding(0);
-        panel.Controls.Add(field, 0, 1);
-        panel.Controls.Add(new Label {
-            Text = hint,
-            AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-            Margin = new Padding(0, 4, 0, 0),
-        }, 0, 2);
-        return panel;
     }
 
     protected override void OnShown(EventArgs e) {
@@ -204,8 +166,9 @@ internal sealed class ShortcutPickerForm : Form {
             ? HotkeyConflicts.Message(_chord, _settings, _ignoreChord)
             : HotkeyConflicts.Message(_hotkeyVk, _settings, _ignoreVk);
         if (conflict != null) {
-            MessageBox.Show(this, conflict, "EchoType", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _hotkeyBox.Focus();
+            // The message last: taking the focus rewrites the box, which clears it.
+            GlassInput.Reject(_hotkeyBox);
+            _error.Text = conflict;
             return;
         }
 

@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Text.RegularExpressions;
 using EchoType.Input;
@@ -8,7 +9,7 @@ namespace EchoType.Ui;
 /// Adds or edits one text shortcut on a single screen: the word you type, the text it becomes,
 /// and any images pasted after that text.
 /// </summary>
-internal sealed class TextShortcutForm : Form {
+internal sealed class TextShortcutForm : GlassDialog {
 
     private const long MaxImageBytes = 20L * 1024 * 1024;
     private const int MaxReferencedImages = 50;
@@ -19,6 +20,7 @@ internal sealed class TextShortcutForm : Form {
     private readonly TextBox _trigger;
     private readonly TextBox _text;
     private readonly FlowLayoutPanel _thumbs;
+    private readonly Label _error;
     private readonly List<TextShortcutPart> _images;
     private readonly HashSet<string> _taken;
 
@@ -41,48 +43,39 @@ internal sealed class TextShortcutForm : Form {
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Font;
         Font = SystemFonts.MessageBoxFont;
-        ClientSize = new Size(480, 600);
-        MinimumSize = new Size(420, 480);
-        Padding = new Padding(14);
+        ClientSize = new Size(460, 580);
+        MinimumSize = new Size(400, 500);
 
         _trigger = new TextBox {
-            Dock = DockStyle.Fill,
             MaxLength = TextShortcut.MaxTriggerLength,
             Text = existing?.Trigger ?? "",
+            Font = HudTheme.Caption,
             AccessibleName = Loc.T("When I type this word"),
         };
         _text = new TextBox {
-            Dock = DockStyle.Fill,
             Multiline = true,
             AcceptsReturn = true,
-            ScrollBars = ScrollBars.Vertical,
             WordWrap = true,
             Text = string.Concat(content.Where(p => p.IsText).Select(p => p.Text)).ReplaceLineEndings(),
             AccessibleName = Loc.T("Paste this text"),
         };
         _thumbs = new FlowLayoutPanel {
-            Dock = DockStyle.Fill,
             AutoSize = true,
-            MaximumSize = new Size(0, 170),
+            MaximumSize = new Size(0, 176),
             AutoScroll = true,
-            Margin = new Padding(0, 8, 0, 0),
+            Margin = new Padding(0, 0, 0, 10),
+            Visible = false,
         };
+        _error = DialogTheme.ErrorLine();
+        _trigger.TextChanged += (_, _) => _error.Text = "";
+        _text.TextChanged += (_, _) => _error.Text = "";
 
-        var addImages = new Button { Text = Loc.T("Add images…"), AutoSize = true };
-        var pasteImage = new Button { Text = Loc.T("Paste image"), AutoSize = true };
+        var addImages = new Button { Text = Loc.T("Add images…") };
+        var pasteImage = new Button { Text = Loc.T("Paste image") };
         addImages.Click += (_, _) => AddImages();
         pasteImage.Click += (_, _) => PasteImage();
-        var imageTools = new FlowLayoutPanel {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            WrapContents = false,
-            Margin = new Padding(0, 6, 0, 0),
-        };
-        imageTools.Controls.Add(addImages);
-        imageTools.Controls.Add(pasteImage);
-
-        var save = new Button { Text = Loc.T("Save"), Dock = DockStyle.Fill, Height = 44, Margin = new Padding(0, 14, 0, 0) };
-        var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel, Dock = DockStyle.Fill, Height = 40, Margin = new Padding(0, 6, 0, 0) };
+        var save = new Button { Text = Loc.T("Save") };
+        var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel };
         save.Click += (_, _) => Save();
         CancelButton = cancel;
         KeyDown += (_, e) => {
@@ -92,44 +85,27 @@ internal sealed class TextShortcutForm : Form {
             }
         };
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        void Row(Control control, bool fill = false) {
-            layout.RowStyles.Add(fill ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
-            layout.Controls.Add(control, 0, layout.RowCount++);
-        }
-        layout.RowCount = 0;
-        var triggerLabel = FieldLabel("When I type this word");
-        var textLabel = FieldLabel("Paste this text");
-        Row(triggerLabel);
-        Row(_trigger);
-        Row(new Label {
-            AutoSize = true,
-            Text = Loc.T("One short word, then press Space in any app."),
-            ForeColor = SystemColors.GrayText,
-            Margin = new Padding(0, 4, 0, 14),
-        });
-        Row(textLabel);
-        Row(_text, fill: true);
-        Row(_thumbs);
-        Row(imageTools);
-        Row(save);
-        Row(cancel);
-
-        Controls.Add(layout);
+        var column = DialogTheme.Column();
+        DialogTheme.Field(column, Loc.T("When I type this word"), _trigger, Loc.T("One short word, then press Space in any app."));
+        DialogTheme.Field(column, Loc.T("Paste this text"), _text, fill: true);
+        _text.Margin = new Padding(0, 0, 0, 10);
+        DialogTheme.Row(column, _thumbs);
+        DialogTheme.Row(column, DialogTheme.Footer(addImages, pasteImage));
+        _error.Margin = new Padding(3, 10, 3, 0);
+        DialogTheme.Row(column, _error);
+        var footer = DialogTheme.Footer(save, cancel);
+        footer.Margin = new Padding(0, 14, 0, 0);
+        DialogTheme.Row(column, footer);
+        Controls.Add(column);
         Loc.ApplyTo(this);
         DialogTheme.Apply(this);
         DialogTheme.Primary(save);
-        triggerLabel.Font = textLabel.Font = HudTheme.BodyBold;
-        _trigger.Font = HudTheme.Caption;
-        RenderImages();
     }
 
-    private static Label FieldLabel(string text) => new() {
-        AutoSize = true,
-        Text = Loc.T(text),
-        Margin = new Padding(0, 0, 0, 6),
-    };
+    protected override void OnLoad(EventArgs e) {
+        base.OnLoad(e);
+        RenderImages();
+    }
 
     protected override void OnShown(EventArgs e) {
         base.OnShown(e);
@@ -138,43 +114,109 @@ internal sealed class TextShortcutForm : Form {
         first.SelectionStart = first.TextLength;
     }
 
-    /// <summary>One thumbnail per image with a button to take it out; hidden while there are none.</summary>
+    /// <summary>One thumbnail per image, with a cross to take it out; hidden while there are none.</summary>
     private void RenderImages() {
         _thumbs.SuspendLayout();
         foreach (Control old in _thumbs.Controls.Cast<Control>().ToList()) {
-            (old.Controls.OfType<PictureBox>().FirstOrDefault()?.Image)?.Dispose();
             old.Dispose();
         }
-        int size = HudTheme.Dip(this, 72);
+        int size = HudTheme.Dip(this, 76);
         foreach (var part in _images) {
-            var tile = new Panel { Size = new Size(size, size + HudTheme.Dip(this, 40)), BackColor = HudTheme.Paper, Margin = new Padding(0, 0, 8, 4) };
-            var picture = new PictureBox { Size = new Size(size, size), SizeMode = PictureBoxSizeMode.Zoom, BackColor = HudTheme.Well };
-            try {
-                using var stream = new MemoryStream(part.ImageData ?? [], writable: false);
-                using var image = Image.FromStream(stream);
-                picture.Image = image.GetThumbnailImage(
-                    Math.Max(1, (int)(image.Width * Math.Min(1f, size / (float)Math.Max(image.Width, image.Height)))),
-                    Math.Max(1, (int)(image.Height * Math.Min(1f, size / (float)Math.Max(image.Width, image.Height)))), null, IntPtr.Zero);
-            } catch (Exception ex) when (ex is ArgumentException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException) {
-                Log.Write("text shortcut thumbnail: " + ex.Message);
-            }
-            var remove = new Button {
-                Text = "✕",
+            var tile = new ImageTile(part.ImageData ?? [], size) {
+                Size = new Size(size, size),
+                Margin = new Padding(0, 0, HudTheme.Dip(this, 10), HudTheme.Dip(this, 8)),
                 AccessibleName = Loc.T("Remove"),
-                Bounds = new Rectangle(0, size + 2, size, HudTheme.Dip(this, 36)),
             };
-            // Deferred: rendering again disposes the button that is being clicked.
-            remove.Click += (_, _) => BeginInvoke(() => {
+            // Deferred: rendering again disposes the tile that is being clicked.
+            tile.RemoveRequested += (_, _) => BeginInvoke(() => {
                 _images.Remove(part);
                 RenderImages();
             });
-            tile.Controls.Add(picture);
-            tile.Controls.Add(remove);
             _thumbs.Controls.Add(tile);
         }
         _thumbs.Visible = _images.Count > 0;
-        DialogTheme.Restyle(this);
         _thumbs.ResumeLayout();
+    }
+
+    /// <summary>A rounded thumbnail; the cross in its corner (or Delete) removes the image.</summary>
+    private sealed class ImageTile : LiquidControl {
+
+        private readonly Bitmap? _picture;
+
+        public event EventHandler? RemoveRequested;
+
+        public ImageTile(byte[] data, int size) {
+            try {
+                using var stream = new MemoryStream(data, writable: false);
+                using var image = Image.FromStream(stream);
+                // Cropped to a square around the middle.
+                float scale = Math.Max(size / (float)image.Width, size / (float)image.Height);
+                float w = image.Width * scale, h = image.Height * scale;
+                var picture = new Bitmap(size, size);
+                using var g = Graphics.FromImage(picture);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(image, (size - w) / 2, (size - h) / 2, w, h);
+                _picture = picture;
+            } catch (Exception ex) when (ex is ArgumentException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException) {
+                Log.Write("text shortcut thumbnail: " + ex.Message);
+            }
+        }
+
+        private RectangleF Cross() {
+            float d = HudTheme.DipF(this, 24);
+            float inset = HudTheme.DipF(this, 6);
+            return Loc.Mirror(new RectangleF(Width - d - inset, inset, d, d), Width);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e) {
+            bool hit = Pressed && e.Button == MouseButtons.Left && Cross().Contains(e.Location);
+            base.OnMouseUp(e);
+            if (hit) {
+                RemoveRequested?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e) {
+            if (e.KeyCode is Keys.Delete or Keys.Back) {
+                RemoveRequested?.Invoke(this, EventArgs.Empty);
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void Draw(Graphics g) {
+            float shrink = 1 - 0.04f * Press.Value;
+            var r = Scaled(new RectangleF(2, 2, Width - 5, Height - 5), shrink, shrink);
+            float radius = HudTheme.DipF(this, 14);
+            using (var path = HudTheme.Rounded(r, radius)) {
+                using (var well = new SolidBrush(HudTheme.Well)) {
+                    g.FillPath(well, path);
+                }
+                if (_picture != null) {
+                    using var brush = new TextureBrush(_picture, WrapMode.Clamp);
+                    g.FillPath(brush, path);
+                }
+            }
+            Glass.Rim(g, r, radius, 0.8f);
+            DrawFocusRing(g, r, radius);
+            var cross = Cross();
+            using (var disc = new SolidBrush(Color.FromArgb((int)(140 + 70 * Math.Clamp(Hover.Value, 0, 1)), 20, 20, 24))) {
+                g.FillEllipse(disc, cross);
+            }
+            float s = cross.Width * 0.17f;
+            float cx = cross.X + cross.Width / 2, cy = cross.Y + cross.Height / 2;
+            using var pen = new Pen(Color.White, HudTheme.DipF(this, 1.7f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(pen, cx - s, cy - s, cx + s, cy + s);
+            g.DrawLine(pen, cx + s, cy - s, cx - s, cy + s);
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                _picture?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
 
     private void AddImages() {
@@ -197,14 +239,14 @@ internal sealed class TextShortcutForm : Form {
                 byte[] png = LoadAsPng(path);
                 pending.Add(TextShortcutPart.FromImage(png, Path.GetFileName(path)));
             } catch (Exception ex) {
-                MessageBox.Show(this, Loc.F("Could not add {0}: {1}", Path.GetFileName(path), ex.Message),
-                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _error.Text = Loc.F("Could not add {0}: {1}", Path.GetFileName(path), ex.Message);
                 return false;
             }
         }
         if (pending.Count == 0) {
             return false;
         }
+        _error.Text = "";
         _images.AddRange(pending);
         RenderImages();
         return true;
@@ -213,8 +255,7 @@ internal sealed class TextShortcutForm : Form {
     private void PasteImage() {
         try {
             if (!Clipboard.ContainsImage() || Clipboard.GetImage() is not Image image) {
-                MessageBox.Show(this, Loc.T("The clipboard does not contain an image."),
-                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _error.Text = Loc.T("The clipboard does not contain an image.");
                 return;
             }
             using (image) {
@@ -222,14 +263,13 @@ internal sealed class TextShortcutForm : Form {
             }
             RenderImages();
         } catch (Exception ex) {
-            MessageBox.Show(this, Loc.F("Could not add the image: {0}", ex.Message),
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _error.Text = Loc.F("Could not add the image: {0}", ex.Message);
         }
     }
 
     private void Reject(string message, TextBox field) {
-        MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        field.Select();
+        _error.Text = message;
+        GlassInput.Reject(field);
     }
 
     private void Save() {
@@ -256,8 +296,7 @@ internal sealed class TextShortcutForm : Form {
             _text.Text = text.ReplaceLineEndings();
         }
         if (RemainingImageReference.IsMatch(text)) {
-            MessageBox.Show(this, Loc.T("One or more image links could not be found. Add those images directly before saving."),
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _error.Text = Loc.T("One or more image links could not be found. Add those images directly before saving.");
             return;
         }
 

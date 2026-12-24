@@ -5,13 +5,15 @@ namespace EchoType.Ui;
 /// has more than one action button. Completes <see cref="Completion"/> with
 /// the chosen button, or null if the user cancels.
 /// </summary>
-internal sealed class CommandButtonPickerForm : Form {
+internal sealed class CommandButtonPickerForm : GlassDialog {
 
     private readonly TaskCompletionSource<CommandButton?> _tcs;
     private readonly IReadOnlyList<CommandButton> _buttons;
     private bool _completed;
 
     public Task<CommandButton?> Completion => _tcs.Task;
+
+    protected override bool FadesOut => false;
 
     public CommandButtonPickerForm(
         string commandName,
@@ -20,7 +22,7 @@ internal sealed class CommandButtonPickerForm : Form {
         _buttons = buttons;
         _tcs = tcs;
 
-        Text = "EchoType";
+        Text = string.IsNullOrWhiteSpace(commandName) ? Loc.T("Choose an action") : commandName.Trim();
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -31,51 +33,25 @@ internal sealed class CommandButtonPickerForm : Form {
         Font = SystemFonts.MessageBoxFont;
         KeyPreview = true;
         Padding = new Padding(14);
-        ClientSize = new Size(340, 110 + Math.Min(buttons.Count, CustomCommand.MaxButtons) * 48);
+        ClientSize = new Size(360, 96 + Math.Min(buttons.Count, CustomCommand.MaxButtons) * 54);
 
-        var title = new Label {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            Text = string.IsNullOrWhiteSpace(commandName) ? Loc.T("Choose an action") : commandName.Trim(),
-            Padding = new Padding(0, 0, 0, 2),
-        };
-        var hint = new Label {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-            Text = Loc.F("Choose a button. Esc cancels. Number keys 1–{0} also work.", Math.Min(9, buttons.Count)),
-            Padding = new Padding(0, 0, 0, 10),
-        };
-
-        var list = new FlowLayoutPanel {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoScroll = true,
-        };
+        var list = new GlassStack(card: false);
         for (int i = 0; i < buttons.Count; i++) {
             var button = buttons[i];
-            int index = i;
-            var pick = new Button {
-                Text = (i + 1) + "   " + button.DisplayName,
-                Width = 308,
-                Height = 40,
-                Margin = new Padding(0, 0, 0, 8),
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(12, 0, 12, 0),
-                UseVisualStyleBackColor = true,
-            };
+            var pick = new Button { Text = (i + 1) + "   " + button.DisplayName };
             pick.Click += (_, _) => Complete(button);
-            list.Controls.Add(pick);
+            list.Add(pick, 42);
             if (i == 0) {
                 AcceptButton = pick;
             }
         }
-
-        Controls.Add(list);
-        Controls.Add(hint);
-        Controls.Add(title);
+        var column = DialogTheme.Column();
+        DialogTheme.Row(column, new Label {
+            AutoSize = true, ForeColor = SystemColors.GrayText, UseMnemonic = false, Margin = new Padding(3, 0, 3, 12),
+            Text = Loc.F("Choose a button. Esc cancels. Number keys 1–{0} also work.", Math.Min(9, buttons.Count)),
+        });
+        DialogTheme.Row(column, list, fill: true);
+        Controls.Add(column);
 
         KeyDown += OnKeyDown;
         FormClosed += (_, _) => {

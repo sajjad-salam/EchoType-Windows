@@ -1395,7 +1395,7 @@ internal sealed class ChatGPTWebController : IDisposable {
     }
 
     public static void ShowRuntimeMissingDialog() {
-        var result = MessageBox.Show(
+        var result = Ui.GlassMessage.Show(
             "EchoType needs the Microsoft Edge WebView2 runtime, which is not installed.\n\n"
             + "Install it from:\n" + RuntimeDownloadUrl + "\n\nOpen the download page now?",
             "EchoType — WebView2 runtime required",

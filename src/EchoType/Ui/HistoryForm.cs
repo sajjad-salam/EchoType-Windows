@@ -7,7 +7,7 @@ namespace EchoType.Ui;
 /// again, pick a misheard word in it and add a word replacement, or delete entries.
 /// One window at a time; opening it again brings it to the front.
 /// </summary>
-internal sealed class HistoryForm : Form {
+internal sealed class HistoryForm : GlassDialog {
 
     private static HistoryForm? _current;
 
@@ -64,10 +64,11 @@ internal sealed class HistoryForm : Form {
         _search = new TextBox {
             Dock = DockStyle.Fill,
             PlaceholderText = Loc.T("Search what you said, replies and apps…"),
+            Margin = new Padding(0),
         };
         _search.TextChanged += (_, _) => Reload();
 
-        var clearAll = new Button { Text = Loc.T("Clear history…"), AutoSize = true, Anchor = AnchorStyles.Right };
+        var clearAll = new Button { Text = Loc.T("Clear history…"), AutoSize = true, Anchor = AnchorStyles.None, Margin = new Padding(8, 0, 0, 0) };
         clearAll.Click += (_, _) => ClearAll();
 
         var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(0, 0, 0, 10) };
@@ -181,6 +182,9 @@ internal sealed class HistoryForm : Form {
 
         Loc.ApplyTo(this);
         DialogTheme.Apply(this);
+        DialogTheme.Primary(_copy);
+        DialogTheme.Danger(_delete);
+        DialogTheme.Danger(clearAll);
         TranscriptHistory.Changed += OnHistoryChanged;
         Reload();
     }
@@ -266,7 +270,7 @@ internal sealed class HistoryForm : Form {
         _grid.ResumeLayout();
 
         bool any = _shown.Count > 0;
-        _grid.Visible = any;
+        _grid.Parent!.Visible = any;
         _empty.Visible = !any;
         _empty.Text = TranscriptHistory.Entries.Count == 0
             ? Loc.T("Nothing yet. Every dictation, reply and translation shows up here.")
@@ -287,7 +291,7 @@ internal sealed class HistoryForm : Form {
             _meta.Text = "";
             _result.Text = "";
             _transcript.Text = "";
-            _transcriptLabel.Visible = _transcript.Visible = false;
+            _transcriptLabel.Visible = GlassInput.Of(_transcript).Visible = false;
             _layout.RowStyles[4] = new RowStyle(SizeType.Percent, 0);
             return;
         }
@@ -300,7 +304,7 @@ internal sealed class HistoryForm : Form {
         _result.Text = e.Text.Replace("\r\n", "\n").Replace("\n", "\r\n");
         bool showTranscript = e.Result.Length > 0 && e.Transcript.Length > 0
             && !string.Equals(e.Transcript.Trim(), e.Result.Trim(), StringComparison.Ordinal);
-        _transcriptLabel.Visible = _transcript.Visible = showTranscript;
+        _transcriptLabel.Visible = GlassInput.Of(_transcript).Visible = showTranscript;
         _transcript.Text = showTranscript ? e.Transcript.Replace("\r\n", "\n").Replace("\n", "\r\n") : "";
         // Without a separate transcript the reply box takes its space.
         _layout.RowStyles[4] = new RowStyle(SizeType.Percent, showTranscript ? 20 : 0);
@@ -368,8 +372,7 @@ internal sealed class HistoryForm : Form {
 
     private void ClearAll() {
         if (TranscriptHistory.Entries.Count == 0) return;
-        if (MessageBox.Show(this, Loc.T("Delete every History entry? This can't be undone."), "EchoType",
-                MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK) {
+        if (GlassMessage.ConfirmDelete(this, Loc.T("Delete every History entry? This can't be undone."))) {
             TranscriptHistory.Clear();
         }
     }

@@ -3,7 +3,7 @@ using EchoType.Translation;
 namespace EchoType.Ui;
 
 /// <summary>Enter, test or clear a translation provider API key.</summary>
-internal sealed class TranslationKeyForm : Form {
+internal sealed class TranslationKeyForm : GlassDialog {
 
     private readonly TextBox _keyBox;
     private readonly Label _status;
@@ -30,38 +30,15 @@ internal sealed class TranslationKeyForm : Form {
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(14);
 
-        var layout = new TableLayoutPanel {
-            AutoSize = true,
-            ColumnCount = 1,
-            Dock = DockStyle.Fill,
-        };
-        layout.Controls.Add(new Label {
-            AutoSize = true,
-            MaximumSize = new Size(520, 0),
-            Text = Loc.F("Enter your {0} API key, then choose {0} as the translation provider.", name),
-            Margin = new Padding(0, 0, 0, 8),
-        });
-        _keyBox = new TextBox {
-            Width = 520,
-            UseSystemPasswordChar = true,
-            Text = apiKey,
-        };
-        layout.Controls.Add(_keyBox);
-        var show = new CheckBox { Text = Loc.T("Show key"), AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+        _keyBox = new TextBox { UseSystemPasswordChar = true, Text = apiKey };
+        var show = new HudToggleRow { Text = Loc.T("Show key"), Height = 44, Margin = new Padding(3, 0, 0, 6) };
         show.CheckedChanged += (_, _) => _keyBox.UseSystemPasswordChar = !show.Checked;
-        layout.Controls.Add(show);
-        _status = new Label {
-            AutoSize = true,
-            MaximumSize = new Size(520, 0),
-            ForeColor = SystemColors.GrayText,
-            Margin = new Padding(0, 6, 0, 0),
-        };
-        layout.Controls.Add(_status);
+        _status = new Label { AutoSize = true, Text = " ", ForeColor = SystemColors.GrayText, UseMnemonic = false, Margin = new Padding(3, 0, 3, 10) };
 
-        var save = new Button { Text = Loc.T("Save"), AutoSize = true };
-        var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel, AutoSize = true };
-        _test = new Button { Text = Loc.T("Test"), AutoSize = true };
-        var clear = new Button { Text = Loc.T("Clear"), AutoSize = true };
+        var save = new Button { Text = Loc.T("Save") };
+        var cancel = new Button { Text = Loc.T("Cancel"), DialogResult = DialogResult.Cancel };
+        _test = new Button { Text = Loc.T("Test") };
+        var clear = new Button { Text = Loc.T("Clear") };
         save.Click += (_, _) => {
             Result = _keyBox.Text.Trim();
             DialogResult = DialogResult.OK;
@@ -69,27 +46,25 @@ internal sealed class TranslationKeyForm : Form {
         };
         clear.Click += (_, _) => {
             _keyBox.Text = "";
-            _status.Text = "";
+            _status.Text = " ";
             _keyBox.Select();
         };
         _test.Click += async (_, _) => await TestAsync();
         AcceptButton = save;
         CancelButton = cancel;
 
-        var buttons = new FlowLayoutPanel {
-            AutoSize = true,
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = false,
-            Padding = new Padding(0, 12, 0, 0),
-        };
-        buttons.Controls.Add(cancel);
-        buttons.Controls.Add(save);
-        buttons.Controls.Add(_test);
-        buttons.Controls.Add(clear);
-        layout.Controls.Add(buttons);
-
-        Controls.Add(layout);
+        var column = DialogTheme.Column(420);
+        DialogTheme.Row(column, new Label {
+            AutoSize = true, ForeColor = SystemColors.GrayText, UseMnemonic = false, Margin = new Padding(3, 0, 3, 14),
+            Text = Loc.F("Enter your {0} API key, then choose {0} as the translation provider.", name),
+        });
+        _keyBox.Margin = new Padding(0, 0, 0, 8);
+        DialogTheme.Row(column, _keyBox);
+        DialogTheme.Row(column, show);
+        DialogTheme.Row(column, _status);
+        DialogTheme.Row(column, DialogTheme.Footer(_test, clear));
+        DialogTheme.Row(column, DialogTheme.Footer(save, cancel));
+        Controls.Add(column);
         Loc.ApplyTo(this);
         DialogTheme.Apply(this);
         DialogTheme.Primary(save);
@@ -117,10 +92,10 @@ internal sealed class TranslationKeyForm : Form {
         }
         _test.Enabled = true;
         if (error == null) {
-            _status.ForeColor = Color.ForestGreen;
+            _status.ForeColor = HudTheme.Positive;
             _status.Text = Loc.F("The key works ({0} ms).", (int)(DateTime.UtcNow - started).TotalMilliseconds);
         } else {
-            _status.ForeColor = Color.Firebrick;
+            _status.ForeColor = HudTheme.Negative;
             _status.Text = error;
         }
     }

@@ -39,6 +39,12 @@ internal static class Glass {
             g.TranslateTransform(-control.Left, -control.Top);
             host.PaintGlass(g);
             g.Restore(state);
+        } else if (control.Parent is { BackColor.A: 0 } clear) {
+            // A plain layout panel: look through it.
+            var state = g.Save();
+            g.TranslateTransform(-control.Left, -control.Top);
+            PaintBehind(g, clear);
+            g.Restore(state);
         } else {
             g.Clear(Color.FromArgb(255, control.Parent?.BackColor ?? HudTheme.Paper));
         }

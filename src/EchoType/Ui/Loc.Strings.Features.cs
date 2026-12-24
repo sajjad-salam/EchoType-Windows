@@ -7,6 +7,36 @@ internal static partial class Loc {
     /// the Advanced page. Merged into <see cref="Ar"/> once, before the first lookup.
     /// </summary>
     private static readonly Dictionary<string, string> ArFeatures = new(StringComparer.Ordinal) {
+        // Dialogs
+        ["OK"] = "حسنًا",
+        ["Yes"] = "نعم",
+        ["No"] = "لا",
+        ["Done"] = "تم",
+        ["Maximize"] = "تكبير",
+        ["Minimize"] = "تصغير",
+        ["Edit rule"] = "تعديل القاعدة",
+        ["(removed from the text)"] = "(يُحذف من النص)",
+        ["No rules yet"] = "لا توجد قواعد بعد",
+        ["No matches"] = "لا توجد نتائج",
+        ["Add mode"] = "إضافة وضع",
+        ["Edit mode"] = "تعديل الوضع",
+        ["No modes yet"] = "لا توجد أوضاع بعد",
+        ["Mode name"] = "اسم الوضع",
+        ["Write a name for this mode."] = "اكتب اسمًا لهذا الوضع.",
+        ["You already have a mode called \"{0}\"."] = "لديك وضع باسم \"{0}\" مسبقًا.",
+        ["Example: Ctrl+Shift+F6"] = "مثال: Ctrl+Shift+F6",
+        ["Words that mean it"] = "الكلمات التي تدل عليه",
+        ["Words or short phrases, comma separated, in any language. The mode name counts too."] = "كلمات أو عبارات قصيرة تفصل بينها فواصل، بأي لغة. اسم الوضع محسوب أيضًا.",
+        ["Say a mode, like \"وضع البرمجة\" or \"coding mode\", and EchoType presses its shortcut instead of pasting."] = "قل اسم الوضع، مثل \"وضع البرمجة\" أو \"coding mode\"، فيضغط EchoType اختصاره بدلًا من اللصق.",
+        ["Restore the original modes? Your own modes will be replaced."] = "هل تريد استعادة الأوضاع الأصلية؟ ستُستبدل أوضاعك.",
+        ["Add profile"] = "إضافة ملف",
+        ["Edit profile"] = "تعديل الملف",
+        ["No profiles yet"] = "لا توجد ملفات بعد",
+        ["Every app uses your main settings."] = "كل التطبيقات تستخدم إعداداتك الرئيسية.",
+        ["Same as main settings"] = "مثل الإعدادات الرئيسية",
+        ["App names, comma separated. If two profiles list the same app, the first one wins."] = "أسماء التطبيقات تفصل بينها فواصل. إذا تكرر التطبيق في ملفين، يُستخدم الأول.",
+        ["Add at least one app."] = "أضف تطبيقًا واحدًا على الأقل.",
+
         // Tray
         ["Paste last result"] = "لصق آخر نتيجة",
         ["More"] = "المزيد",
