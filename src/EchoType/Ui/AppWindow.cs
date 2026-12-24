@@ -709,7 +709,12 @@ internal sealed class AppWindow : Form, IGlassHost {
             SizeLikePhone();
             ApplyChromeMetrics();
             ShowPage(Tabs[Math.Clamp(_lastTab, 0, Tabs.Count - 1)]);
-            SyncFromHost();
+            try {
+                SyncFromHost();
+            } catch (Exception ex) {
+                // An error here would skip the fade-in and leave the window fully transparent.
+                Log.Write("ui: first window refresh failed: " + ex);
+            }
             _tick.Start();
             _healthTick.Start();
             PlaceHeader();

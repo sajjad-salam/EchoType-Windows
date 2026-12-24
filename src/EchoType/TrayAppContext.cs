@@ -517,6 +517,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     }
 
     private void ToggleAskWindow() {
+        if (_askWeb == null) {
+            ApplyAskSite();
+        }
         var web = AskWeb;
         if (web.IsLoginWindowVisible) {
             web.HideLoginWindow();
@@ -4031,8 +4034,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     void IAppWindowHost.SetCleanModel(TranscriptionProvider provider) => SetCleanModel(provider);
     void IAppWindowHost.ToggleCleanWindow() => ToggleCleanWindow();
     void IAppWindowHost.EditCleanPrompt() => EditCleanPrompt();
-    string IAppWindowHost.AskModelName => AskWeb.Site.DisplayName;
-    bool IAppWindowHost.AskWindowVisible => AskWeb.IsLoginWindowVisible;
+    string IAppWindowHost.AskModelName => ChatSite.For(_settings.AskProvider).DisplayName;
+    // Null for the first seconds after launch, until the transcription model is chosen.
+    bool IAppWindowHost.AskWindowVisible => _askWeb?.IsLoginWindowVisible ?? false;
     void IAppWindowHost.SetAskModel(TranscriptionProvider provider) => SetAskModel(provider);
     void IAppWindowHost.ToggleAskWindow() => ToggleAskWindow();
     void IAppWindowHost.EditTranslationKey(TranslationProvider provider) => EditTranslationKey(provider);
