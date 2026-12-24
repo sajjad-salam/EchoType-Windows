@@ -462,6 +462,15 @@ internal static partial class NativeMethods {
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const int DWMWA_BORDER_COLOR = 34;
+    public const int WM_MOUSEWHEEL = 0x020A;
+    public const int DWMWA_CAPTION_COLOR = 35;
+    public const int DWMWA_TEXT_COLOR = 36;
+
+    /// <summary>Whether "Animation effects" is on in Windows' accessibility settings.</summary>
+    public const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    public static extern int SetWindowTheme(IntPtr hWnd, string? subAppName, string? subIdList);
     public const int DWMWCP_ROUND = 2;
 
     [DllImport("dwmapi.dll")]

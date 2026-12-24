@@ -5,10 +5,9 @@ using EchoType.Native;
 namespace EchoType.Ui;
 
 /// <summary>
-/// Visual identity of EchoType, after Typeless: the floating HUD is a black pill
-/// with a white voice wave; the main window and popups are light paper — warm
-/// off-white pages, white cards with hairline borders, ink text and black pill
-/// buttons.
+/// Visual identity of EchoType: the floating HUD's own colours, the current theme's colours
+/// for the windows (<see cref="AppThemes"/>), fonts, and small drawing helpers. The glass
+/// material itself lives in <see cref="Glass"/>.
 /// </summary>
 internal static class HudTheme {
 
@@ -31,27 +30,41 @@ internal static class HudTheme {
     public static readonly Color PressFill = Color.FromArgb(42, 255, 255, 255);
     public static readonly Color Divider = Color.FromArgb(255, 30, 33, 38);
 
-    // ── Paper: the light palette of the main window and popups ──
-    public static readonly Color Paper = Color.FromArgb(255, 250, 249, 247);
-    public static readonly Color PaperSide = Color.FromArgb(255, 243, 242, 238);
-    public static readonly Color Surface = Color.FromArgb(255, 255, 255, 255);
-    public static readonly Color Well = Color.FromArgb(255, 241, 240, 236);
-    public static readonly Color WellHover = Color.FromArgb(255, 233, 231, 226);
-    public static readonly Color Hairline = Color.FromArgb(255, 232, 230, 225);
-    public static readonly Color HairlineStrong = Color.FromArgb(255, 216, 213, 207);
-    public static readonly Color Rule = Color.FromArgb(255, 240, 238, 234);
-    public static readonly Color Ink = Color.FromArgb(255, 17, 17, 17);
-    public static readonly Color InkHover = Color.FromArgb(255, 48, 48, 50);
-    public static readonly Color InkSoft = Color.FromArgb(255, 82, 82, 86);
-    public static readonly Color InkMuted = Color.FromArgb(255, 128, 127, 124);
-    public static readonly Color OnInk = Color.FromArgb(255, 255, 255, 255);
-    public static readonly Color OnInkMuted = Color.FromArgb(255, 163, 163, 168);
-    public static readonly Color ToggleOff = Color.FromArgb(255, 222, 220, 214);
-    public static readonly Color Positive = Color.FromArgb(255, 22, 163, 74);
-    public static readonly Color Caution = Color.FromArgb(255, 217, 119, 6);
-    public static readonly Color Negative = Color.FromArgb(255, 220, 38, 38);
-    public static readonly Color NegativeWash = Color.FromArgb(255, 254, 236, 236);
-    public static readonly Color Info = Color.FromArgb(255, 37, 99, 235);
+    // ── The current theme's colours (see AppThemes) ──
+
+    /// <summary>One colour per <see cref="Role"/>. Replaced, never edited, when the theme changes.</summary>
+    public static Color[] Palette { get; private set; } = AppThemes.All[0].Palette;
+    public static bool IsDark { get; private set; }
+
+    public static void SetPalette(Color[] palette, bool dark) {
+        Palette = palette;
+        IsDark = dark;
+    }
+
+    public static Color Paper => Palette[(int)Role.Paper];
+    public static Color PaperSide => Palette[(int)Role.PaperSide];
+    public static Color Surface => Palette[(int)Role.Surface];
+    public static Color Well => Palette[(int)Role.Well];
+    public static Color WellHover => Palette[(int)Role.WellHover];
+    public static Color Hairline => Palette[(int)Role.Hairline];
+    public static Color HairlineStrong => Palette[(int)Role.HairlineStrong];
+    public static Color Rule => Palette[(int)Role.Rule];
+    public static Color Ink => Palette[(int)Role.Ink];
+    public static Color InkSoft => Palette[(int)Role.InkSoft];
+    public static Color InkMuted => Palette[(int)Role.InkMuted];
+    public static Color ToggleOff => Palette[(int)Role.ToggleOff];
+    public static Color Accent => Palette[(int)Role.Accent];
+    public static Color Accent2 => Palette[(int)Role.Accent2];
+    public static Color OnAccent => Palette[(int)Role.OnAccent];
+    public static Color OnAccentMuted => Palette[(int)Role.OnAccentMuted];
+    public static Color Positive => Palette[(int)Role.Positive];
+    public static Color Caution => Palette[(int)Role.Caution];
+    public static Color Negative => Palette[(int)Role.Negative];
+    public static Color NegativeWash => Palette[(int)Role.NegativeWash];
+    public static Color Info => Palette[(int)Role.Info];
+    public static Color InfoWash => Palette[(int)Role.InfoWash];
+    public static Color Selection => Palette[(int)Role.Selection];
+    public static Color Alternating => Palette[(int)Role.Alternating];
 
     public const int PillRadiusDip = 18;
     public const int ControlRadiusDip = 11;
@@ -213,7 +226,7 @@ internal static class HudTheme {
         g.DrawPath(border, path);
     }
 
-    /// <summary>A white paper card with a hairline border.</summary>
+    /// <summary>A solid card with a hairline border.</summary>
     public static void DrawCard(Graphics g, Rectangle pill, int radius) {
         using var path = Rounded(pill, radius);
         using var fill = new SolidBrush(Surface);
@@ -263,10 +276,16 @@ internal static class HudTheme {
         }
     }
 
-    public static void StepWave(float[] bars, ref float smoothed, float incoming, float time) {
+    /// <summary>The frame length the wave's follow speeds were tuned for.</summary>
+    private const float WaveStep = 0.031f;
+
+    /// <summary>Rescales a per-frame follow factor to the real frame length.</summary>
+    private static float Follow(float perStep, float dt) => 1 - MathF.Pow(1 - perStep, dt / WaveStep);
+
+    public static void StepWave(float[] bars, ref float smoothed, float incoming, float time, float dt = WaveStep) {
         incoming = Math.Clamp(incoming, 0, 1);
         float follow = incoming > smoothed ? 0.55f : 0.22f;
-        smoothed += (incoming - smoothed) * follow;
+        smoothed += (incoming - smoothed) * Follow(follow, dt);
 
         int n = bars.Length;
         for (int i = 0; i < n; i++) {
@@ -280,7 +299,7 @@ internal static class HudTheme {
             }
             float target = envelope * smoothed * flicker;
             float lerp = incoming > 0.04f ? 0.5f : 0.2f;
-            bars[i] += (Math.Clamp(target, 0f, 1f) - bars[i]) * lerp;
+            bars[i] += (Math.Clamp(target, 0f, 1f) - bars[i]) * Follow(lerp, dt);
         }
     }
 
@@ -288,13 +307,13 @@ internal static class HudTheme {
     /// Drives the bars from a real voice spectrum (one value per bar, low to high
     /// frequency). <paramref name="smoothed"/> tracks overall loudness for the glow.
     /// </summary>
-    public static void StepSpectrum(float[] bars, ref float smoothed, float[] spectrum, float level) {
+    public static void StepSpectrum(float[] bars, ref float smoothed, float[] spectrum, float level, float dt = WaveStep) {
         level = Math.Clamp(level, 0, 1);
-        smoothed += (level - smoothed) * (level > smoothed ? 0.55f : 0.22f);
+        smoothed += (level - smoothed) * Follow(level > smoothed ? 0.55f : 0.22f, dt);
         int n = Math.Min(bars.Length, spectrum.Length);
         for (int i = 0; i < n; i++) {
             float target = Math.Clamp(spectrum[i], 0f, 1f);
-            bars[i] += (target - bars[i]) * (target > bars[i] ? 0.6f : 0.24f);
+            bars[i] += (target - bars[i]) * Follow(target > bars[i] ? 0.6f : 0.24f, dt);
         }
     }
 
@@ -335,7 +354,16 @@ internal static class HudTheme {
             (int)(a.B + (b.B - a.B) * t));
     }
 
-    /// <summary>Rounded DWM corners and border; <paramref name="paper"/> picks the light frame.</summary>
+    /// <summary>Dark scrollbars and drop-down lists for a standard control in a dark theme.</summary>
+    public static void ApplyNativeTheme(Control control) {
+        try {
+            NativeMethods.SetWindowTheme(control.Handle, IsDark ? (control is ComboBox ? "DarkMode_CFD" : "DarkMode_Explorer") : null, null);
+        } catch (EntryPointNotFoundException) {
+            // Cosmetic only.
+        }
+    }
+
+    /// <summary>Rounded DWM corners and border; <paramref name="paper"/> picks the theme's frame.</summary>
     public static void ApplyChrome(Form form, bool paper = false) {
         if (!form.IsHandleCreated) {
             return;
@@ -344,14 +372,16 @@ internal static class HudTheme {
             int round = NativeMethods.DWMWCP_ROUND;
             NativeMethods.DwmSetWindowAttribute(
                 form.Handle, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
-            int border = paper
-                ? 0x00CFD5D8 // COLORREF of (216, 213, 207)
-                : 0x00181412; // COLORREF of (18, 20, 24)
-            NativeMethods.DwmSetWindowAttribute(
-                form.Handle, NativeMethods.DWMWA_BORDER_COLOR, ref border, sizeof(int));
-            int dark = paper ? 0 : 1;
-            NativeMethods.DwmSetWindowAttribute(
-                form.Handle, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            static int ColorRef(Color c) => c.R | c.G << 8 | c.B << 16;
+            void Set(int attribute, int value) =>
+                NativeMethods.DwmSetWindowAttribute(form.Handle, attribute, ref value, sizeof(int));
+            Set(NativeMethods.DWMWA_BORDER_COLOR, paper ? ColorRef(HairlineStrong) : 0x00181412);
+            Set(NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, !paper || IsDark ? 1 : 0);
+            if (paper) {
+                // The title bar takes the page colour so the glass runs to the top edge (Windows 11).
+                Set(NativeMethods.DWMWA_CAPTION_COLOR, ColorRef(Paper));
+                Set(NativeMethods.DWMWA_TEXT_COLOR, ColorRef(Ink));
+            }
         } catch (DllNotFoundException) {
             // Older Windows without dwmapi extras — CS_DROPSHADOW still applies.
         } catch (EntryPointNotFoundException) {
