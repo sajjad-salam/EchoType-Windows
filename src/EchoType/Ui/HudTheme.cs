@@ -192,12 +192,21 @@ internal static class HudTheme {
             return;
         }
         int titleH = TextRenderer.MeasureText(g, string.IsNullOrEmpty(title) ? "Ag" : title, BodyText, Size.Empty, flags).Height;
-        int descH = TextRenderer.MeasureText(g, description, Tiny, Size.Empty, flags).Height;
+        const TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+        int descH = TextRenderer.MeasureText(g, description, Tiny, new Size(Math.Max(1, area.Width), 0), wrap).Height;
         int gap = 2;
-        int top = area.Top + (area.Height - titleH - descH - gap) / 2;
+        int top = area.Top + Math.Max(0, (area.Height - titleH - descH - gap) / 2);
         TextRenderer.DrawText(g, title, BodyText, new Rectangle(area.Left, top, area.Width, titleH), Ink, Loc.Flags(flags));
         TextRenderer.DrawText(g, description, Tiny, new Rectangle(area.Left, top + titleH + gap, area.Width, descH),
-            descriptionColor ?? InkMuted, Loc.Flags(flags));
+            descriptionColor ?? InkMuted, Loc.Flags(wrap));
+    }
+
+    /// <summary>The height <see cref="DrawRowText"/> needs when the description wraps at <paramref name="width"/>.</summary>
+    public static int MeasureRowText(string title, string? description, int width) {
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+        int h = TextRenderer.MeasureText(string.IsNullOrEmpty(title) ? "Ag" : title, BodyText, Size.Empty, flags | TextFormatFlags.SingleLine).Height;
+        return string.IsNullOrEmpty(description) ? h
+            : h + 2 + TextRenderer.MeasureText(description, Tiny, new Size(Math.Max(1, width), 0), flags | TextFormatFlags.WordBreak).Height;
     }
 
     public static int Dip(Control control, int value) {

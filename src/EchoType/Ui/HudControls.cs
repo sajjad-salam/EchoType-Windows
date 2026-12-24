@@ -148,6 +148,10 @@ internal sealed class HudCard : Panel, IGlassHost {
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Inked { get; set; }
 
+    /// <summary>No glass of its own: just the rows (a lone button).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Bare { get; set; }
+
     public HudCard() {
         SetStyle(ControlStyles.AllPaintingInWmPaint
             | ControlStyles.OptimizedDoubleBuffer
@@ -160,7 +164,7 @@ internal sealed class HudCard : Panel, IGlassHost {
     public void PaintGlass(Graphics g) {
         Glass.PaintBehind(g, this);
         var sheet = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-        if (sheet.Width < 8 || sheet.Height < 8) {
+        if (Bare || sheet.Width < 8 || sheet.Height < 8) {
             return;
         }
         if (Inked) {
@@ -341,6 +345,10 @@ internal sealed class HudToggleRow : LiquidControl {
         }
         base.OnKeyDown(e);
     }
+
+    /// <summary>Height the label needs in a row <paramref name="width"/> wide.</summary>
+    public int MeasureHeight(int width) =>
+        HudTheme.MeasureRowText(Text, Description, width - HudTheme.Dip(this, 52 + 4 + 14));
 
     protected override void Draw(Graphics g) {
         float trackW = HudTheme.DipF(this, 52);
@@ -669,8 +677,7 @@ internal sealed class HudHotkeyRow : LiquidControl {
             ? new Rectangle(chip.Right + gap, 0, Math.Max(0, Width - chip.Right - gap), Height)
             : new Rectangle(0, 0, Math.Max(0, chip.Left - gap), Height);
         HudTheme.DrawRowText(g, label, Title,
-            Loc.T(_capturing ? (MultiKey ? "Press up to 3 keys…" : "Press a key…") : "Click to change"),
-            _capturing ? HudTheme.Info : null);
+            _capturing ? Loc.T(MultiKey ? "Press up to 3 keys…" : "Press a key…") : null, HudTheme.Info);
 
         // A glass keycap; it fills with the accent and breathes while listening for keys.
         var cap = Scaled(new RectangleF(chip.X + 0.5f, chip.Y + 0.5f, chip.Width - 1, chip.Height - 1),
@@ -855,25 +862,47 @@ internal sealed class HudSettingRow : Control, IGlassHost {
         PerformLayout();
     }
 
-    private int TrailingWidth() =>
-        _trailing == null ? 0 : Math.Min(HudTheme.Dip(this, _trailingWidthDip), Width * 3 / 5);
+    private int TrailingWidth(int rowWidth) =>
+        _trailing == null ? 0 : Math.Min(HudTheme.Dip(this, _trailingWidthDip), rowWidth * 3 / 5);
+
+    /// <summary>Wide choices go under their label when the row is as narrow as a phone.</summary>
+    private bool Stacked(int rowWidth) =>
+        _trailing != null && _trailingWidthDip >= 220 && rowWidth < HudTheme.Dip(this, _trailingWidthDip + 260);
+
+    private int TrailingHeight() =>
+        _trailing == null ? 0 : _trailingHeightDip > 0 ? HudTheme.Dip(this, _trailingHeightDip) : _trailing.Height;
+
+    private int LabelWidth(int rowWidth) {
+        // A hidden button (nothing to fix) gives its room back to the text.
+        int w = Stacked(rowWidth) || _trailing is { Visible: false } && Visible ? 0 : TrailingWidth(rowWidth);
+        return Math.Max(0, rowWidth - w - (w > 0 ? HudTheme.Dip(this, 16) : 0));
+    }
+
+    /// <summary>Height this row needs when <paramref name="width"/> wide.</summary>
+    public int MeasureHeight(int width) {
+        int text = HudTheme.MeasureRowText(Title, Description, LabelWidth(width));
+        return Stacked(width) ? text + HudTheme.Dip(this, 8) + TrailingHeight() : text;
+    }
 
     protected override void OnLayout(LayoutEventArgs levent) {
         base.OnLayout(levent);
         if (_trailing == null) {
             return;
         }
-        int w = TrailingWidth();
-        int h = _trailingHeightDip > 0 ? HudTheme.Dip(this, _trailingHeightDip) : _trailing.Height;
+        int h = TrailingHeight();
+        if (Stacked(Width)) {
+            _trailing.Bounds = new Rectangle(0, Height - h - HudTheme.Dip(this, 10), Width, h);
+            return;
+        }
+        int w = TrailingWidth(Width);
         _trailing.Bounds = Loc.Mirror(new Rectangle(Width - w, (Height - h) / 2, w, h), Width);
     }
 
     protected override void OnPaint(PaintEventArgs e) {
         HudTheme.Prepare(e.Graphics);
         Glass.PaintBehind(e.Graphics, this);
-        int w = TrailingWidth();
-        int gap = w > 0 ? HudTheme.Dip(this, 16) : 0;
-        var label = Loc.Mirror(new Rectangle(0, 0, Math.Max(0, Width - w - gap), Height), Width);
+        int height = Stacked(Width) ? Height - TrailingHeight() - HudTheme.Dip(this, 10) : Height;
+        var label = Loc.Mirror(new Rectangle(0, 0, LabelWidth(Width), height), Width);
         HudTheme.DrawRowText(e.Graphics, label, Title, Description, DescriptionColor);
     }
 }
@@ -899,10 +928,12 @@ internal sealed class HudSectionLabel : Control {
 }
 
 /// <summary>
-/// One page link in the main window's sidebar: an icon glyph and a label. The sidebar draws
-/// the capsule behind the current page, so it can glide from one item to the next.
+/// One tab in the main window's bottom bar: an icon over a label, like a phone app. The bar
+/// draws the capsule behind the current tab, so it can glide from one to the next.
 /// </summary>
 internal sealed class HudNavItem : LiquidControl {
+
+    private static readonly Font? BigIcons = HudTheme.Icons is { } f ? new Font(f.FontFamily, 15f, FontStyle.Regular, GraphicsUnit.Point) : null;
 
     private readonly Spring _lit = new(0, 0.3f, 1f);
     private bool _selected;
@@ -921,7 +952,7 @@ internal sealed class HudNavItem : LiquidControl {
     }
 
     public HudNavItem() {
-        Height = 40;
+        AccessibleRole = AccessibleRole.PageTab;
     }
 
     protected override bool StepSprings(float dt) => base.StepSprings(dt) | _lit.Step(dt);
@@ -936,30 +967,193 @@ internal sealed class HudNavItem : LiquidControl {
 
     protected override void Draw(Graphics g) {
         var rect = new RectangleF(0.5f, 0.5f, Width - 2, Height - 2);
+        float radius = HudTheme.DipF(this, 20);
         float hover = Math.Clamp(Hover.Value, 0, 1);
         if (!_selected && hover > 0.01f) {
-            using var path = HudTheme.Rounded(rect, rect.Height / 2);
+            using var path = HudTheme.Rounded(rect, radius);
             using var fill = new SolidBrush(Color.FromArgb((int)(14 * hover), HudTheme.Ink));
             g.FillPath(fill, path);
         }
-        if (!_selected) {
-            DrawFocusRing(g, RectangleF.Inflate(rect, -1, -1), rect.Height / 2);
-        }
+        DrawFocusRing(g, RectangleF.Inflate(rect, -1, -1), radius);
 
-        int textLeft = HudTheme.Dip(this, 16);
         float lit = Math.Clamp(_lit.Value, 0, 1);
-        if (HudTheme.Icons is { } icons && Glyph.Length > 0) {
-            var icon = new Rectangle(HudTheme.Dip(this, 14), 0, HudTheme.Dip(this, 22), Height);
-            // On dark glass the accent is too deep for a thin glyph; lift it.
-            Color accent = HudTheme.IsDark ? HudTheme.Lerp(HudTheme.Accent, Color.White, 0.45f) : HudTheme.Accent;
-            TextRenderer.DrawText(g, Glyph, icons, Loc.Mirror(icon, Width),
-                HudTheme.Lerp(HudTheme.Lerp(HudTheme.InkSoft, HudTheme.Ink, hover), accent, lit),
+        // On dark glass the accent is too deep for a thin glyph; lift it.
+        Color accent = HudTheme.IsDark ? HudTheme.Lerp(HudTheme.Accent, Color.White, 0.45f) : HudTheme.Accent;
+        Color ink = HudTheme.Lerp(HudTheme.Lerp(HudTheme.InkSoft, HudTheme.Ink, hover), accent, lit);
+        int labelH = HudTheme.Dip(this, 20);
+        int labelTop = Height - labelH - HudTheme.Dip(this, 6);
+        if (BigIcons != null && Glyph.Length > 0) {
+            TextRenderer.DrawText(g, Glyph, BigIcons, new Rectangle(0, HudTheme.Dip(this, 5), Width, labelTop - HudTheme.Dip(this, 5)), ink,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            textLeft = HudTheme.Dip(this, 46);
         }
-        var label = new Rectangle(textLeft, 0, Math.Max(0, Width - textLeft - HudTheme.Dip(this, 8)), Height);
-        TextRenderer.DrawText(g, Text, _selected ? HudTheme.BodyBold : HudTheme.BodyText, Loc.Mirror(label, Width),
-            HudTheme.Lerp(HudTheme.InkSoft, HudTheme.Ink, Math.Max(lit, hover)),
-            Loc.Flags(TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix));
+        TextRenderer.DrawText(g, Text, HudTheme.Tiny, new Rectangle(0, labelTop, Width, labelH), ink,
+            Loc.Flags(TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix));
+    }
+}
+
+/// <summary>A row that opens something: icon, title, a short description and a chevron.</summary>
+internal sealed class HudLinkRow : LiquidControl {
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Glyph { get; set; } = "";
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string? Description { get; set; }
+
+    protected override void OnKeyDown(KeyEventArgs e) {
+        if (e.KeyCode is Keys.Enter or Keys.Space) {
+            Nudge();
+            OnClick(EventArgs.Empty);
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    private int Lead => HudTheme.Dip(this, 50);
+    private int Trail => HudTheme.Dip(this, 26);
+
+    /// <summary>Height the label needs in a row <paramref name="width"/> wide.</summary>
+    public int MeasureHeight(int width) => HudTheme.MeasureRowText(Text, Description, width - Lead - Trail);
+
+    protected override void Draw(Graphics g) {
+        float size = HudTheme.DipF(this, 36);
+        var tile = Scaled(Loc.Mirror(new RectangleF(0, (Height - size) / 2, size, size), Width), 1 - 0.06f * Press.Value, 1 - 0.06f * Press.Value);
+        Glass.DrawAccent(g, tile, HudTheme.DipF(this, 11), 0.10f * Math.Clamp(Hover.Value, 0, 1));
+        if (HudTheme.Icons is { } icons) {
+            TextRenderer.DrawText(g, Glyph, icons, Rectangle.Round(tile), HudTheme.OnAccent,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+        HudTheme.DrawRowText(g, Loc.Mirror(new Rectangle(Lead, 0, Math.Max(0, Width - Lead - Trail), Height), Width), Text, Description);
+
+        float s = HudTheme.DipF(this, 4.5f);
+        float dir = Loc.Rtl ? -1 : 1;
+        float x = Loc.Rtl ? HudTheme.DipF(this, 10) : Width - HudTheme.DipF(this, 10);
+        x += dir * 2 * Math.Clamp(Hover.Value, 0, 1);
+        using var pen = new Pen(HudTheme.InkMuted, HudTheme.DipF(this, 1.7f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(pen, [new PointF(x - dir * s, Height / 2f - s), new PointF(x, Height / 2f), new PointF(x - dir * s, Height / 2f + s)]);
+        DrawFocusRing(g, new RectangleF(1, 1, Width - 3, Height - 3), HudTheme.DipF(this, 12));
+    }
+}
+
+/// <summary>One text shortcut: the word you type, what it becomes, and a bin. Click anywhere else to edit.</summary>
+internal sealed class HudTextShortcutRow : LiquidControl {
+
+    private readonly string _trigger;
+    private readonly string _preview;
+    private bool _overDelete;
+    private readonly Font _triggerFont;
+    private readonly Font _previewFont;
+
+    public event EventHandler? EditRequested;
+    public event EventHandler? DeleteRequested;
+
+    public HudTextShortcutRow(string trigger, string preview) {
+        _trigger = trigger;
+        _preview = preview;
+        _triggerFont = FontFor(trigger, FontStyle.Bold);
+        _previewFont = FontFor(preview, FontStyle.Regular);
+        AccessibleRole = AccessibleRole.PushButton;
+        AccessibleName = trigger + ": " + preview;
+    }
+
+    // Shared by every row: the list is rebuilt whenever a shortcut changes.
+    private static readonly Dictionary<(bool Arabic, FontStyle Style), Font> Fonts = [];
+
+    private static Font FontFor(string text, FontStyle style) {
+        var key = (ArabicFont.HasArabic(text), style);
+        return Fonts.TryGetValue(key, out Font? font) ? font : Fonts[key] = HudTheme.ContentFont(10f, text, style);
+    }
+
+    /// <summary>Reads in the text's own direction, but always starts beside the word.</summary>
+    private TextFormatFlags PreviewFlags(TextFormatFlags flags) {
+        // With RightToLeft set, GDI swaps the meaning of Left and Right.
+        bool rtl = ArabicFont.StartsRightToLeft(_preview) || Loc.Rtl && !_preview.Any(char.IsLetter);
+        flags |= rtl ? TextFormatFlags.RightToLeft : 0;
+        return Loc.Rtl ? flags | TextFormatFlags.Right : flags;
+    }
+
+    private Rectangle DeleteBounds() {
+        int size = HudTheme.Dip(this, 36);
+        return Loc.Mirror(new Rectangle(Width - size, (Height - size) / 2, size, size), Width);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);
+        _overDelete = DeleteBounds().Contains(e.Location);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e) {
+        bool click = Pressed && e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location);
+        base.OnMouseUp(e);
+        if (click) {
+            (DeleteBounds().Contains(e.Location) ? DeleteRequested : EditRequested)?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e) {
+        if (e.KeyCode is Keys.Enter or Keys.Space) {
+            EditRequested?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+        } else if (e.KeyCode == Keys.Delete) {
+            DeleteRequested?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void Draw(Graphics g) {
+        const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        int textW = TextRenderer.MeasureText(g, _trigger, _triggerFont, Size.Empty, flags).Width;
+        int chipW = Math.Clamp(textW + HudTheme.Dip(this, 28), HudTheme.Dip(this, 64), Math.Max(HudTheme.Dip(this, 64), Width * 2 / 5));
+        int chipH = HudTheme.Dip(this, 34);
+        var chip = Loc.Mirror(new Rectangle(0, (Height - chipH) / 2, chipW, chipH), Width);
+        Glass.DrawAccent(g, Scaled(chip, 1 - 0.03f * Press.Value, 1 - 0.05f * Press.Value), chipH / 2f, 0.08f * Math.Clamp(Hover.Value, 0, 1));
+        TextRenderer.DrawText(g, _trigger, _triggerFont, Rectangle.Inflate(chip, -HudTheme.Dip(this, 8), 0), HudTheme.OnAccent,
+            Loc.Flags(flags | TextFormatFlags.HorizontalCenter));
+
+        int left = chipW + HudTheme.Dip(this, 14);
+        var bin = DeleteBounds();
+        var text = Loc.Mirror(new Rectangle(left, 0, Math.Max(0, Width - left - bin.Width - HudTheme.Dip(this, 8)), Height), Width);
+        TextRenderer.DrawText(g, _preview, _previewFont, text, HudTheme.Ink, PreviewFlags(flags));
+
+        bool hot = _overDelete && Hover.Target > 0;
+        if (hot) {
+            using var fill = new SolidBrush(Color.FromArgb(30, HudTheme.Negative));
+            g.FillEllipse(fill, bin);
+        }
+        if (HudTheme.Icons is { } icons) {
+            TextRenderer.DrawText(g, "\uE74D", icons, bin, hot ? HudTheme.Negative : HudTheme.InkMuted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+        DrawFocusRing(g, new RectangleF(1, 1, Width - 3, Height - 3), HudTheme.DipF(this, 12));
+    }
+}
+
+/// <summary>The round back arrow beside a page's title.</summary>
+internal sealed class HudBackButton : LiquidControl {
+
+    public HudBackButton() {
+        AccessibleRole = AccessibleRole.PushButton;
+        AccessibleName = Loc.T("Back");
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e) {
+        if (e.KeyCode is Keys.Enter or Keys.Space) {
+            OnClick(EventArgs.Empty);
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void Draw(Graphics g) {
+        var disc = Scaled(new RectangleF(1, 1, Width - 3, Height - 3), 1 - 0.08f * Press.Value, 1 - 0.08f * Press.Value);
+        Glass.Draw(g, disc, disc.Height / 2, 1.2f + 0.5f * Math.Clamp(Hover.Value, 0, 1));
+        float s = HudTheme.DipF(this, 5.5f);
+        float dir = Loc.Rtl ? -1 : 1;
+        float x = disc.X + disc.Width / 2 - dir * s / 2;
+        float y = disc.Y + disc.Height / 2;
+        using var pen = new Pen(HudTheme.Ink, HudTheme.DipF(this, 2f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(pen, [new PointF(x + dir * s, y - s), new PointF(x, y), new PointF(x + dir * s, y + s)]);
+        DrawFocusRing(g, disc, disc.Height / 2);
     }
 }

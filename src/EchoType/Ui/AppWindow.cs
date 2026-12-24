@@ -45,7 +45,9 @@ internal interface IAppWindowHost {
     void ToggleAskWindow();
     void EditTranslationKey(TranslationProvider provider);
     void EditWordReplacements();
-    void EditTextShortcuts();
+    /// <summary>Opens the editor for a shortcut, or for a new one when null.</summary>
+    void EditTextShortcut(TextShortcut? shortcut);
+    void DeleteTextShortcut(TextShortcut shortcut);
     void SetTextShortcutsEnabled(bool value);
     void EditWorkspaceModes();
     void EditAppProfiles();
@@ -117,27 +119,38 @@ internal interface IAppWindowHost {
 }
 
 /// <summary>
-/// Main EchoType window: glass panels over the theme's wallpaper, with every setting that
-/// used to live only in the tray. A floating sidebar switches between short pages so each
-/// group of settings is easy to reach.
+/// Main EchoType window, laid out like a phone app: one narrow column of glass cards and a
+/// floating bar of five tabs at the bottom. Tools and Settings are lists whose rows open a
+/// page of their own, one level deep, with a back arrow.
 /// </summary>
 internal sealed class AppWindow : Form, IGlassHost {
 
-    private const int SidebarWidthDip = 224;
-    private const int HeaderHeightDip = 100;
-    private const int NavTopDip = 96;
-    private const int PagePadDip = 28;
+    private const int TabBarHeightDip = 92;
+    private const int HeaderHeightDip = 92;
+    private const int PagePadDip = 20;
+    /// <summary>Content stays a readable column when the window is widened.</summary>
+    private const int MaxContentDip = 680;
 
     // Segoe Fluent Icons / MDL2 Assets code points.
-    private const string GlyphHome = "";
-    private const string GlyphChat = "";
-    private const string GlyphGlobe = "";
-    private const string GlyphKeyboard = "";
-    private const string GlyphCommand = "";
-    private const string GlyphSettings = "";
+    private const string GlyphHome = "\uE80F";
+    private const string GlyphText = "\uE8D2";
+    private const string GlyphTools = "\uE74C";
+    private const string GlyphKeyboard = "\uE765";
+    private const string GlyphSettings = "\uE713";
+    private const string GlyphClean = "\uE8E6";
+    private const string GlyphChat = "\uE8BD";
+    private const string GlyphGlobe = "\uE774";
+    private const string GlyphCommand = "\uE756";
+    private const string GlyphReplace = "\uE8AB";
+    private const string GlyphWorkspace = "\uE7C4";
     private const string GlyphHistory = "\uE81C";
-    private const string GlyphAdvanced = "\uE90F";
+    private const string GlyphMic = "\uE720";
+    private const string GlyphPaste = "\uE77F";
+    private const string GlyphApps = "\uE71D";
+    private const string GlyphWindows = "\uE8A7";
     private const string GlyphAppearance = "\uE790";
+    private const string GlyphUpdate = "\uE895";
+    private const string GlyphAdvanced = "\uE90F";
 
     /// <summary>Health card rows in display order; rows the host doesn't report are hidden.</summary>
     private static readonly (string Id, string Title)[] HealthIds = [
@@ -146,11 +159,12 @@ internal sealed class AppWindow : Form, IGlassHost {
         ("clean", "Cleaning model"), ("ask", "Ask model"),
     ];
 
-    private static int _lastPage;
+    /// <summary>The tab to open on when the window is created again.</summary>
+    private static int _lastTab;
 
     private readonly IAppWindowHost _host;
     private readonly Icon _appIcon = new(typeof(Program), "AppIcon.ico");
-    private readonly GlassPanel _sidebar;
+    private readonly GlassPanel _tabBar;
     private readonly GlassPanel _header;
     private readonly GlassScroller _scrollHost;
     private readonly List<Page> _pages = [];
@@ -190,7 +204,19 @@ internal sealed class AppWindow : Form, IGlassHost {
     private readonly HudToggleRow _recordingSoundsToggle;
     private readonly HudToggleRow _longDictationToggle;
     private readonly HudToggleRow _textShortcutsToggle;
-    private readonly HudSettingRow _textShortcutsRow;
+    private readonly HudSectionLabel _shortcutsLabel;
+    private readonly HudCard _shortcutsCard;
+    private readonly Page _shortcutsPage;
+    private readonly Page _settingsPage;
+    private readonly HudBackButton _back;
+    /// <summary>What the shortcut rows were last built from.</summary>
+    private List<(TextShortcut Item, string Trigger, string Preview)> _shortcutsShown = [];
+    /// <summary>The first thing that needs fixing, on Home; the card hides when all is well.</summary>
+    private readonly HudSectionLabel _problemLabel;
+    private readonly HudCard _problemCard;
+    private readonly HudSettingRow _problemRow;
+    private readonly HudButton _problemButton;
+    private string _problemId = "";
     private readonly HudToggleRow _enterToggle;
     private readonly HudToggleRow _clipboardToggle;
     private readonly HudToggleRow _startupToggle;
@@ -205,7 +231,6 @@ internal sealed class AppWindow : Form, IGlassHost {
     private readonly HudHotkeyRow _pasteLastKey;
     private readonly HudHotkeyRow _paletteKey;
     private readonly HudToggleRow _voicePrefixToggle;
-    private readonly HudCommandList _allShortcuts;
     private readonly HudSettingRow _updateRow;
     private readonly HudButton _updateButton;
     private readonly HudSettingRow _skipUpdateRow;
@@ -220,35 +245,38 @@ internal sealed class AppWindow : Form, IGlassHost {
     private readonly GlassField _searchField;
     private readonly ListBox _searchResults;
     private readonly List<SearchEntry> _searchIndex = [];
-    private readonly Dictionary<HudCard, int> _cardPage = [];
+    private readonly Dictionary<HudCard, Page> _cardPage = [];
     private List<SearchEntry> _searchShown = [];
 
     /// <summary>A searchable setting: its words, the page it lives on and the row to scroll to.</summary>
-    private sealed record SearchEntry(string Title, string? Description, int Page, Control Row);
+    private sealed record SearchEntry(string Title, string? Description, Page Page, Control Row);
     private readonly string _version;
     private readonly float[] _spectrum = new float[24];
     private readonly System.Windows.Forms.Timer _tick;
     private readonly float[] _bars = new float[24];
 
     private HudHotkeyRow? _capturing;
-    private int _page;
+    private Page? _page;
+    private List<Page> Tabs => _pages.Where(p => p.Parent == null).ToList();
     private float _time;
     private float _smoothed;
     private long _tickedAt;
-    /// <summary>Top of the capsule behind the current page's link; glides between links.</summary>
+    /// <summary>Left edge of the capsule behind the current tab; glides between tabs.</summary>
     private readonly Spring _navSlide = new(-1, 0.42f, 0.74f, rest: 0.1f);
     /// <summary>0–1 as a new page's title arrives.</summary>
     private readonly Spring _titleIn = new(1, 0.40f, 0.85f);
     private bool _syncing;
     private bool _layingOut;
     private bool _trayHintShown;
-    private bool _shownOnce;
     private int _dragX;
     private int _dragY;
     private bool _dragging;
 
     private sealed class Page {
-        public required HudNavItem Nav { get; init; }
+        /// <summary>This page's tab in the bottom bar; null for a page opened from a list.</summary>
+        public HudNavItem? Nav { get; init; }
+        /// <summary>Where the back arrow leads; null for a tab.</summary>
+        public Page? Parent { get; init; }
         public required GlassPanel Body { get; init; }
         public required string Title { get; init; }
         public required string Subtitle { get; init; }
@@ -269,29 +297,28 @@ internal sealed class AppWindow : Form, IGlassHost {
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         ShowInTaskbar = true;
-        MinimumSize = new Size(780, 620); // nine sidebar pages
-        Size = new Size(980, 740);
+        MinimumSize = new Size(400, 560);
+        Size = new Size(500, 860);
         BackColor = HudTheme.Paper;
         ForeColor = HudTheme.Ink;
         DoubleBuffered = true;
         KeyPreview = true;
         Font = HudTheme.BodyText;
 
-        _sidebar = new GlassPanel {
-            Dock = Loc.Rtl ? DockStyle.Right : DockStyle.Left,
-            Width = SidebarWidthDip,
+        _tabBar = new GlassPanel {
+            Dock = DockStyle.Bottom,
+            Height = TabBarHeightDip,
             BackColor = HudTheme.PaperSide,
-            TabIndex = 0,
+            TabIndex = 2,
         };
-        _sidebar.Decorate += PaintSidebarGlass;
-        _sidebar.Paint += OnSidebarPaint;
-        HookDrag(_sidebar);
+        _tabBar.Decorate += PaintTabBar;
+        HookDrag(_tabBar);
 
         _header = new GlassPanel {
             Dock = DockStyle.Top,
             Height = HeaderHeightDip,
             BackColor = HudTheme.Paper,
-            TabIndex = 2,
+            TabIndex = 0,
         };
         _header.Paint += OnHeaderPaint;
         HookDrag(_header);
@@ -304,7 +331,7 @@ internal sealed class AppWindow : Form, IGlassHost {
         _scrollHost.ClientSizeChanged += (_, _) => Relayout();
 
         // ── Home ──────────────────────────────────────────────
-        var home = AddPage(GlyphHome, Loc.T("Home"), Loc.T("Status, model and how you dictate."));
+        var home = AddTab(GlyphHome, Loc.T("Home"), Loc.T("Speak, and it is typed for you."));
         _statusCard = AddCard(home);
         _statusCard.Dividers = false;
         _statusCard.Inked = true;
@@ -313,8 +340,205 @@ internal sealed class AppWindow : Form, IGlassHost {
         _loginButton.Click += (_, _) => _host.ToggleLoginWindow();
         _statusCard.Controls.Add(_loginButton);
 
-        AddSection(home, Loc.T("Health"));
-        var health = AddCard(home);
+        _problemLabel = AddSection(home, Loc.T("Needs your attention"));
+        _problemCard = AddCard(home);
+        _problemButton = MakeButton(Loc.T("Open"), HudButton.Kind.Primary);
+        _problemButton.Click += (_, _) => {
+            _host.FixHealth(_problemId);
+            SyncHealth();
+        };
+        _problemRow = new HudSettingRow();
+        _problemRow.SetTrailing(_problemButton, 150);
+        AddRowControl(_problemCard, _problemRow, 62);
+
+        AddSection(home, Loc.T("Dictation"));
+        var dictation = AddCard(home);
+        _modeSeg = new HudSegmented { Items = [Loc.T("Hold to talk"), Loc.T("Press to start/stop")] };
+        _modeSeg.SelectedIndexChanged += (_, _) => {
+            if (!_syncing) {
+                _host.SetToggleRecording(_modeSeg.SelectedIndex == 1);
+            }
+        };
+        AddRow(dictation, Loc.T("Recording mode"), null, _modeSeg, 300);
+        _modelSeg = TranscriptionModelSegmented();
+        AddRow(dictation, Loc.T("Transcription model"), null, _modelSeg, 300);
+        _enterToggle = AddToggle(dictation, Loc.T("Press Enter after paste"), null,
+            toggle => _host.SetPressEnterAfterPaste(toggle.Checked));
+        var homeLinks = AddCard(home);
+        AddLink(homeLinks, GlyphHistory, Loc.T("History"), Loc.T("Search, copy, paste again or fix a misheard word."), () => _host.OpenHistory());
+
+        // ── Shortcuts ─────────────────────────────────────────
+        _shortcutsPage = AddTab(GlyphText, Loc.T("Shortcuts"), Loc.T("Type the word, press Space, and its text is pasted."));
+        var newCard = AddCard(_shortcutsPage);
+        newCard.Bare = true;
+        var newShortcut = MakeButton("+  " + Loc.T("New shortcut"), HudButton.Kind.Primary);
+        newShortcut.Font = HudTheme.BodyBold;
+        newShortcut.Click += (_, _) => _host.EditTextShortcut(null);
+        AddRowControl(newCard, newShortcut, 54);
+        IndexRow(newCard, newShortcut, Loc.T("New shortcut"), Loc.T("Text shortcuts"));
+        _shortcutsLabel = AddSection(_shortcutsPage, Loc.T("Your shortcuts"));
+        _shortcutsCard = AddCard(_shortcutsPage);
+        var shortcutOptions = AddCard(_shortcutsPage);
+        _textShortcutsToggle = AddToggle(shortcutOptions, Loc.T("Expand text shortcuts"),
+            Loc.T("Turn off to type these words normally."),
+            toggle => _host.SetTextShortcutsEnabled(toggle.Checked));
+
+        // ── Tools ─────────────────────────────────────────────
+        var tools = AddTab(GlyphTools, Loc.T("Tools"), Loc.T("Extra things EchoType can do with your words."));
+        var smart = AddCard(tools);
+        var cleanPage = AddSubPage(tools, Loc.T("Auto Clean"), Loc.T("A second model tidies each transcript before it is pasted."));
+        AddLink(smart, GlyphClean, cleanPage, Loc.T("Removes filler words and fixes mistakes."));
+        var askPage = AddSubPage(tools, Loc.T("Ask model"), Loc.T("Answers what you say with the Ask shortcut."));
+        AddLink(smart, GlyphChat, askPage, Loc.T("Ask a question by voice."));
+        var translate = AddSubPage(tools, Loc.T("Translate"), Loc.T("Your speech, or text you select."));
+        AddLink(smart, GlyphGlobe, translate, Loc.T("Your speech, or text you select."));
+        AddSection(tools, Loc.T("Your lists"));
+        var lists = AddCard(tools);
+        AddLink(lists, GlyphReplace, Loc.T("Find & replace"), Loc.T("Correct words or phrases in every transcript."), () => _host.EditWordReplacements());
+        AddLink(lists, GlyphCommand, Loc.T("Custom commands"), Loc.T("Your own prompts, run on what you dictate."), () => _host.OpenCommands());
+        AddLink(lists, GlyphWorkspace, Loc.T("Workspace modes"), Loc.T("Say a word to press a shortcut."), () => _host.EditWorkspaceModes());
+
+        var clean = AddCard(cleanPage);
+        _cleanToggle = AddToggle(clean, Loc.T("Auto Clean dictation"), null,
+            toggle => _host.SetAutoClean(toggle.Checked));
+        _cleanSeg = ModelSegmented(provider => _host.SetCleanModel(provider));
+        AddRow(clean, Loc.T("Cleaning model"), Loc.T("Also runs your custom commands."), _cleanSeg, 300);
+        var cleanPrompt = MakeButton(Loc.T("Edit…"), HudButton.Kind.Ghost);
+        cleanPrompt.Click += (_, _) => _host.EditCleanPrompt();
+        AddRow(clean, Loc.T("Cleaning prompt"), Loc.T("The instructions sent with each transcript."), cleanPrompt, 120);
+        _cleanWindowButton = MakeButton(Loc.T("Open window"), HudButton.Kind.Ghost);
+        _cleanWindowButton.Click += (_, _) => _host.ToggleCleanWindow();
+        AddRow(clean, Loc.T("Model window"), Loc.T("Sign in, or watch the cleaning model work."), _cleanWindowButton, 190);
+
+        var ask = AddCard(askPage);
+        _askSeg = ModelSegmented(provider => _host.SetAskModel(provider));
+        AddRow(ask, Loc.T("Ask model"), null, _askSeg, 300);
+        _askPopupToggle = AddToggle(ask, Loc.T("Show Ask model replies in a popup"),
+            Loc.T("When off, the reply is pasted into the field you started in."),
+            toggle => _host.SetShowAskReplyWindow(toggle.Checked));
+        _askWindowButton = MakeButton(Loc.T("Open window"), HudButton.Kind.Ghost);
+        _askWindowButton.Click += (_, _) => _host.ToggleAskWindow();
+        AddRow(ask, Loc.T("Model window"), Loc.T("Sign in, or continue the conversation."), _askWindowButton, 190);
+
+        var translateCard = AddCard(translate);
+        _translateLanguage = MakeLanguageCombo(code => _host.SetTranslateLanguage(code));
+        AddRow(translateCard, Loc.T("Translate speech to"), null, _translateLanguage, 200, heightDip: 0);
+        _translateSelectionLanguage = MakeLanguageCombo(code => _host.SetTranslateSelectionLanguage(code));
+        AddRow(translateCard, Loc.T("Translate selection to"), null, _translateSelectionLanguage, 200, heightDip: 0);
+        _translationProvider = MakeTranslateCombo();
+        foreach (TranslationProvider provider in Enum.GetValues<TranslationProvider>()) {
+            _translationProvider.Items.Add(ApiTranslation.Name(provider));
+        }
+        _translationProvider.SelectedIndexChanged += (_, _) => {
+            if (!_syncing && _translationProvider.SelectedIndex >= 0) {
+                _host.SetTranslationProvider((TranslationProvider)_translationProvider.SelectedIndex);
+            }
+        };
+        AddRow(translateCard, Loc.T("Translation provider"), null, _translationProvider, 200, heightDip: 0);
+        _groqKeyButton = MakeButton(Loc.T("Add key…"), HudButton.Kind.Ghost);
+        _groqKeyButton.Click += (_, _) => _host.EditTranslationKey(TranslationProvider.Groq);
+        AddRow(translateCard, Loc.T("Groq API key"), null, _groqKeyButton, 150);
+        _geminiKeyButton = MakeButton(Loc.T("Add key…"), HudButton.Kind.Ghost);
+        _geminiKeyButton.Click += (_, _) => _host.EditTranslationKey(TranslationProvider.Gemini);
+        AddRow(translateCard, Loc.T("Gemini API key"), null, _geminiKeyButton, 150);
+
+        // ── Keys: every keyboard shortcut, and nowhere else ───
+        var keys = AddTab(GlyphKeyboard, Loc.T("Keys"), Loc.T("Click a key to change it. ✕ removes it."));
+        AddSection(keys, Loc.T("Dictation"));
+        var dictationKeys = AddCard(keys);
+        _dictationKey = AddHotkey(dictationKeys, Loc.T("Dictation key"), AppShortcut.Dictation, optional: false);
+        _dictationKey.MultiKey = true;
+        _secondDictationKey = AddHotkey(dictationKeys, Loc.T("Second dictation key"), AppShortcut.SecondDictation);
+        _secondDictationKey.MultiKey = true;
+        _askModelKey = AddHotkey(dictationKeys, Loc.T("Ask model"), AppShortcut.AskModel);
+        AddSection(keys, Loc.T("Text"));
+        var textKeys = AddCard(keys);
+        _translateKey = AddHotkey(textKeys, Loc.T("Translate speech"), AppShortcut.Translate);
+        _translateKey.MultiKey = true;
+        _translateSelectionKey = AddHotkey(textKeys, Loc.T("Translate selection"), AppShortcut.TranslateSelection);
+        _translateSelectionKey.MultiKey = true;
+        _addWordKey = AddHotkey(textKeys, Loc.T("Add word replacement"), AppShortcut.AddWordReplacement);
+        _addWordKey.MultiKey = true;
+        _pasteLastKey = AddHotkey(textKeys, Loc.T("Paste last result"), AppShortcut.PasteLast);
+        _pasteLastKey.MultiKey = true;
+        AddSection(keys, Loc.T("Turn on or off"));
+        var switchKeys = AddCard(keys);
+        _cleanKey = AddHotkey(switchKeys, Loc.T("Auto Clean on/off"), AppShortcut.AutoClean);
+        _enterKey = AddHotkey(switchKeys, Loc.T("Auto Enter on/off"), AppShortcut.PressEnter);
+        _paletteKey = AddHotkey(switchKeys, Loc.T("Action palette"), AppShortcut.ActionPalette);
+        _paletteKey.MultiKey = true;
+        AddSection(keys, Loc.T("Models"));
+        var modelKeys = AddCard(keys);
+        _chatgptKey = AddHotkey(modelKeys, Loc.T("Switch to ChatGPT"), AppShortcut.ChatGpt);
+        _geminiKey = AddHotkey(modelKeys, Loc.T("Switch to Gemini"), AppShortcut.Gemini);
+        _claudeKey = AddHotkey(modelKeys, Loc.T("Switch to Claude"), AppShortcut.Claude);
+        _windowKey = AddHotkey(modelKeys, Loc.T("Open model window"), AppShortcut.ModelWindow);
+        _chatgptWindowKey = AddHotkey(modelKeys, Loc.T("ChatGPT window"), AppShortcut.ChatGptWindow);
+        _geminiWindowKey = AddHotkey(modelKeys, Loc.T("Gemini window"), AppShortcut.GeminiWindow);
+        _claudeWindowKey = AddHotkey(modelKeys, Loc.T("Claude window"), AppShortcut.ClaudeWindow);
+        AddSection(keys, Loc.T("Custom commands"));
+        var commandKeys = AddCard(keys);
+        _commands = new HudCommandList { MaxRows = 40 };
+        commandKeys.Controls.Add(_commands);
+
+        // ── Settings ──────────────────────────────────────────
+        var settings = _settingsPage = AddTab(GlyphSettings, Loc.T("Settings"), "");
+        var groups = AddCard(settings);
+        var dictationPage = AddSubPage(settings, Loc.T("Dictation"), Loc.T("Sounds, long recordings and pasting."));
+        AddLink(groups, GlyphMic, dictationPage, Loc.T("Sounds, long recordings and pasting."));
+        var modelsPage = AddSubPage(settings, Loc.T("Models"), Loc.T("Sign in, and check that everything works."));
+        AddLink(groups, GlyphWindows, modelsPage, Loc.T("Sign in, and check that everything works."));
+        var looks = AddSubPage(settings, Loc.T("Appearance"), Loc.T("Themes, and the pill you see while you speak."));
+        AddLink(groups, GlyphAppearance, looks, Loc.T("Themes, and the pill you see while you speak."));
+        AddLink(groups, GlyphApps, Loc.T("Per-app profiles"), Loc.T("Auto Enter, Auto Clean and Translate per app."), () => _host.EditAppProfiles());
+        var updatesPage = AddSubPage(settings, Loc.T("Updates"), Loc.F("Version {0}", _version));
+        AddLink(groups, GlyphUpdate, updatesPage, Loc.F("Version {0}", _version));
+        var advanced = AddSubPage(settings, Loc.T("Advanced"), Loc.T("Backup, history, files and setup."));
+        AddLink(groups, GlyphAdvanced, advanced, Loc.T("Backup, history, files and setup."));
+
+        AddSection(settings, Loc.T("App"));
+        var about = AddCard(settings);
+        // Each name in its own language so it can be found whatever the current UI is.
+        _languageSeg = new HudSegmented { Items = ["English", "العربية"] };
+        _languageSeg.SelectedIndexChanged += (_, _) => {
+            if (!_syncing) {
+                _host.SetUiLanguage(_languageSeg.SelectedIndex == 1 ? Loc.ArabicCode : Loc.English);
+            }
+        };
+        AddRow(about, Loc.T("Interface language") + (Loc.Arabic ? "" : " · اللغة"), Loc.T("EchoType restarts to apply it."), _languageSeg, 200);
+        _startupToggle = AddToggle(about, Loc.T("Start EchoType with Windows"), null,
+            toggle => _host.SetStartWithWindows(toggle.Checked));
+        var quit = MakeButton(Loc.T("Quit"), HudButton.Kind.Danger);
+        quit.Click += (_, _) => _host.Quit();
+        AddRow(about, Loc.T("Quit EchoType"), Loc.T("Stops dictation and removes the tray icon."), quit, 120);
+
+        // Settings › Dictation
+        var recordingCard = AddCard(dictationPage);
+        _recordingSoundsToggle = AddToggle(recordingCard, Loc.T("Recording sounds"),
+            Loc.T("Play chimes when recording starts, is cut off, or its result is ready."),
+            toggle => _host.SetRecordingSoundsEnabled(toggle.Checked));
+        _muteToggle = AddToggle(recordingCard, Loc.T("Pause or mute other apps while dictating"), null,
+            toggle => _host.SetMuteOthers(toggle.Checked));
+        _longDictationToggle = AddToggle(recordingCard, Loc.T("Long dictation"),
+            Loc.T("If the model cuts the recording off while you're still talking, EchoType restarts it and pastes everything as one text."),
+            toggle => _host.SetLongDictation(toggle.Checked));
+        _clipboardToggle = AddToggle(recordingCard, Loc.T("Keep transcript on clipboard"), null,
+            toggle => _host.SetKeepTranscriptOnClipboard(toggle.Checked));
+        _voicePrefixToggle = AddToggle(recordingCard, Loc.T("Spoken shortcuts"),
+            Loc.T("Start with \"ask …\" / \"اسأل …\" or \"translate …\" / \"ترجم …\" to route a dictation."),
+            toggle => _host.SetVoicePrefixes(toggle.Checked));
+
+        // Settings › Models
+        AddSection(modelsPage, Loc.T("Model windows"));
+        var models = AddCard(modelsPage);
+        AddModelLauncher(models, TranscriptionProvider.ChatGpt, "ChatGPT");
+        AddModelLauncher(models, TranscriptionProvider.Gemini, "Gemini");
+        AddModelLauncher(models, TranscriptionProvider.Claude, "Claude");
+        _failoverToggle = AddToggle(models, Loc.T("Switch models when one stops working"),
+            Loc.T("Signed out or page changed? EchoType moves to another signed-in model."),
+            toggle => _host.SetAutoFailover(toggle.Checked));
+        AddSection(modelsPage, Loc.T("Health"));
+        var health = AddCard(modelsPage);
         foreach (var (id, title) in HealthIds) {
             string captured = id;
             var fix = MakeButton(Loc.T("Open"), HudButton.Kind.Ghost);
@@ -326,171 +550,7 @@ internal sealed class AppWindow : Form, IGlassHost {
             _healthButtons[id] = fix;
         }
 
-        AddSection(home, Loc.T("Model windows"));
-        var models = AddCard(home);
-        AddModelLauncher(models, TranscriptionProvider.ChatGpt, "ChatGPT");
-        _chatgptWindowKey = AddHotkey(models, Loc.F("{0} window shortcut", "ChatGPT"), AppShortcut.ChatGptWindow);
-        AddModelLauncher(models, TranscriptionProvider.Gemini, "Gemini");
-        _geminiWindowKey = AddHotkey(models, Loc.F("{0} window shortcut", "Gemini"), AppShortcut.GeminiWindow);
-        AddModelLauncher(models, TranscriptionProvider.Claude, "Claude");
-        _claudeWindowKey = AddHotkey(models, Loc.F("{0} window shortcut", "Claude"), AppShortcut.ClaudeWindow);
-
-        AddSection(home, Loc.T("Dictation"));
-        var dictation = AddCard(home);
-        _modelSeg = TranscriptionModelSegmented();
-        AddRow(dictation, Loc.T("Transcription model"),
-            Loc.T("Fastest uses whichever model is ready first at launch."), _modelSeg, 360);
-        _modeSeg = new HudSegmented { Items = [Loc.T("Hold to talk"), Loc.T("Press to start/stop")] };
-        _modeSeg.SelectedIndexChanged += (_, _) => {
-            if (!_syncing) {
-                _host.SetToggleRecording(_modeSeg.SelectedIndex == 1);
-            }
-        };
-        AddRow(dictation, Loc.T("Recording mode"), null, _modeSeg, 300);
-        _recordingSoundsToggle = AddToggle(dictation, Loc.T("Recording sounds"),
-            Loc.T("Play chimes when recording starts, is cut off, or its result is ready."),
-            toggle => _host.SetRecordingSoundsEnabled(toggle.Checked));
-        _dictationKey = AddHotkey(dictation, Loc.T("Dictation key"), AppShortcut.Dictation, optional: false);
-        _dictationKey.MultiKey = true;
-        _secondDictationKey = AddHotkey(dictation, Loc.T("Second dictation key"), AppShortcut.SecondDictation);
-        _secondDictationKey.MultiKey = true;
-        _muteToggle = AddToggle(dictation, Loc.T("Pause or mute other apps while dictating"), null,
-            toggle => _host.SetMuteOthers(toggle.Checked));
-        _longDictationToggle = AddToggle(dictation, Loc.T("Long dictation"),
-            Loc.T("If the model cuts the recording off while you're still talking, EchoType restarts it and pastes everything as one text."),
-            toggle => _host.SetLongDictation(toggle.Checked));
-
-        // ── Clean & Ask ───────────────────────────────────────
-        var ai = AddPage(GlyphChat, Loc.T("Clean & Ask"), Loc.T("Models that tidy your dictation and answer your questions."));
-        AddSection(ai, Loc.T("Auto Clean"));
-        var clean = AddCard(ai);
-        _cleanToggle = AddToggle(clean, Loc.T("Auto Clean dictation"),
-            Loc.T("A second model tidies each transcript before it is pasted."),
-            toggle => _host.SetAutoClean(toggle.Checked));
-        _cleanSeg = ModelSegmented(provider => _host.SetCleanModel(provider));
-        AddRow(clean, Loc.T("Cleaning model"), Loc.T("Also runs your custom commands."), _cleanSeg, 300);
-        _cleanKey = AddHotkey(clean, Loc.T("Auto Clean on/off shortcut"), AppShortcut.AutoClean);
-        var cleanPrompt = MakeButton(Loc.T("Edit…"), HudButton.Kind.Ghost);
-        cleanPrompt.Click += (_, _) => _host.EditCleanPrompt();
-        AddRow(clean, Loc.T("Cleaning prompt"), Loc.T("The instructions sent with each transcript."), cleanPrompt, 200);
-        _cleanWindowButton = MakeButton(Loc.T("Open window"), HudButton.Kind.Ghost);
-        _cleanWindowButton.Click += (_, _) => _host.ToggleCleanWindow();
-        AddRow(clean, Loc.T("Model window"), Loc.T("Sign in, or watch the cleaning model work."), _cleanWindowButton, 200);
-
-        AddSection(ai, Loc.T("Ask model"));
-        var ask = AddCard(ai);
-        _askSeg = ModelSegmented(provider => _host.SetAskModel(provider));
-        AddRow(ask, Loc.T("Ask model"), Loc.T("Answers what you say with the Ask shortcut."), _askSeg, 300);
-        _askModelKey = AddHotkey(ask, Loc.T("Ask model shortcut"), AppShortcut.AskModel);
-        _askPopupToggle = AddToggle(ask, Loc.T("Show Ask model replies in a popup"),
-            Loc.T("When off, the reply is pasted into the field you started in."),
-            toggle => _host.SetShowAskReplyWindow(toggle.Checked));
-        _askWindowButton = MakeButton(Loc.T("Open window"), HudButton.Kind.Ghost);
-        _askWindowButton.Click += (_, _) => _host.ToggleAskWindow();
-        AddRow(ask, Loc.T("Model window"), Loc.T("Sign in, or continue the conversation."), _askWindowButton, 200);
-
-        // ── Translate ─────────────────────────────────────────
-        var translate = AddPage(GlyphGlobe, Loc.T("Translate"), Loc.T("Speak in one language, paste in another — or translate selected text."));
-        var translateCard = AddCard(translate);
-        _translateKey = AddHotkey(translateCard, Loc.T("Translate shortcut"), AppShortcut.Translate);
-        _translateKey.MultiKey = true;
-        _translateLanguage = MakeLanguageCombo(code => _host.SetTranslateLanguage(code));
-        AddRow(translateCard, Loc.T("Translate speech to"), null, _translateLanguage, 220, heightDip: 0);
-        _translateSelectionKey = AddHotkey(translateCard, Loc.T("Translate selection shortcut"), AppShortcut.TranslateSelection);
-        _translateSelectionKey.MultiKey = true;
-        _translateSelectionLanguage = MakeLanguageCombo(code => _host.SetTranslateSelectionLanguage(code));
-        AddRow(translateCard, Loc.T("Translate selection to"), null, _translateSelectionLanguage, 220, heightDip: 0);
-        _translationProvider = MakeTranslateCombo();
-        foreach (TranslationProvider provider in Enum.GetValues<TranslationProvider>()) {
-            _translationProvider.Items.Add(ApiTranslation.Name(provider));
-        }
-        _translationProvider.SelectedIndexChanged += (_, _) => {
-            if (!_syncing && _translationProvider.SelectedIndex >= 0) {
-                _host.SetTranslationProvider((TranslationProvider)_translationProvider.SelectedIndex);
-            }
-        };
-        AddRow(translateCard, Loc.T("Translation provider"), null, _translationProvider, 220, heightDip: 0);
-        _groqKeyButton = MakeButton(Loc.T("Add key…"), HudButton.Kind.Ghost);
-        _groqKeyButton.Click += (_, _) => _host.EditTranslationKey(TranslationProvider.Groq);
-        AddRow(translateCard, Loc.T("Groq API key"), null, _groqKeyButton, 200);
-        _geminiKeyButton = MakeButton(Loc.T("Add key…"), HudButton.Kind.Ghost);
-        _geminiKeyButton.Click += (_, _) => _host.EditTranslationKey(TranslationProvider.Gemini);
-        AddRow(translateCard, Loc.T("Gemini API key"), null, _geminiKeyButton, 200);
-
-        // ── Shortcuts ─────────────────────────────────────────
-        var shortcuts = AddPage(GlyphKeyboard, Loc.T("Shortcuts"), Loc.T("Keys that switch models and open windows."));
-        AddSection(shortcuts, Loc.T("One key for everything"));
-        var paletteCard = AddCard(shortcuts);
-        _paletteKey = AddHotkey(paletteCard, Loc.T("Action palette"), AppShortcut.ActionPalette);
-        _paletteKey.MultiKey = true;
-        var paletteHelp = new HudSettingRow {
-            Title = Loc.T("Every action from one key"),
-            Description = Loc.T("Dictate, Ask, Translate, your commands, History, switch model… pick with 1–9 or type."),
-        };
-        AddRowControl(paletteCard, paletteHelp, 62);
-        _voicePrefixToggle = AddToggle(paletteCard, Loc.T("Spoken shortcuts"),
-            Loc.T("Start with \"ask …\" / \"اسأل …\" or \"translate …\" / \"ترجم …\" to route a dictation."),
-            toggle => _host.SetVoicePrefixes(toggle.Checked));
-        AddSection(shortcuts, Loc.T("Switch model"));
-        var switchCard = AddCard(shortcuts);
-        _chatgptKey = AddHotkey(switchCard, Loc.T("Switch to ChatGPT"), AppShortcut.ChatGpt);
-        _geminiKey = AddHotkey(switchCard, Loc.T("Switch to Gemini"), AppShortcut.Gemini);
-        _claudeKey = AddHotkey(switchCard, Loc.T("Switch to Claude"), AppShortcut.Claude);
-        AddSection(shortcuts, Loc.T("Other shortcuts"));
-        var otherKeys = AddCard(shortcuts);
-        _windowKey = AddHotkey(otherKeys, Loc.T("Open model window"), AppShortcut.ModelWindow);
-        AddSection(shortcuts, Loc.T("All shortcuts"));
-        var allCard = AddCard(shortcuts);
-        _allShortcuts = new HudCommandList { MaxRows = 40, EmptyText = "No shortcuts set." };
-        allCard.Controls.Add(_allShortcuts);
-
-        // ── History ───────────────────────────────────────────
-        var historyPage = AddPage(GlyphHistory, Loc.T("History"), Loc.T("Everything EchoType pasted — find it, copy it or paste it again."));
-        var historyCard = AddCard(historyPage);
-        var openHistory = MakeButton(Loc.T("Open history"), HudButton.Kind.Primary);
-        openHistory.Click += (_, _) => _host.OpenHistory();
-        AddRow(historyCard, Loc.T("History"), Loc.T("Search, copy, paste again or fix a misheard word."), openHistory, 200);
-        _pasteLastKey = AddHotkey(historyCard, Loc.T("Paste last result shortcut"), AppShortcut.PasteLast);
-        _pasteLastKey.MultiKey = true;
-        _historyToggle = AddToggle(historyCard, Loc.T("Keep history"),
-            Loc.T("Stored only on this PC (%APPDATA%\\EchoType\\history.json)."),
-            toggle => _host.SetHistoryEnabled(toggle.Checked));
-        _historyLimit = MakeNumber(10, 5000, 10, value => _host.SetHistoryLimit(value));
-        AddRow(historyCard, Loc.T("Entries to keep"), Loc.T("The oldest are removed first."), _historyLimit, 150);
-
-        // ── Commands ──────────────────────────────────────────
-        var commands = AddPage(GlyphCommand, Loc.T("Commands"), Loc.T("Custom commands, workspace modes and word replacements."));
-        AddSection(commands, Loc.T("Custom commands"));
-        var commandsCard = AddCard(commands);
-        var editCommands = MakeButton(Loc.T("Add or edit…"), HudButton.Kind.Ghost);
-        editCommands.Click += (_, _) => _host.OpenCommands();
-        AddRow(commandsCard, Loc.T("Custom commands"), Loc.T("Your own prompts, run on what you dictate."), editCommands, 200);
-        _commands = new HudCommandList();
-        commandsCard.Controls.Add(_commands);
-
-        AddSection(commands, Loc.T("Voice & text"));
-        var voiceCard = AddCard(commands);
-        var modesButton = MakeButton(Loc.T("Edit…"), HudButton.Kind.Ghost);
-        modesButton.Click += (_, _) => _host.EditWorkspaceModes();
-        AddRow(voiceCard, Loc.T("Workspace modes"), Loc.T("Say a word to press a shortcut."), modesButton, 200);
-        var wordsButton = MakeButton(Loc.T("Edit…"), HudButton.Kind.Ghost);
-        wordsButton.Click += (_, _) => _host.EditWordReplacements();
-        AddRow(voiceCard, Loc.T("Find & replace"), Loc.T("Correct words or phrases in every transcript."), wordsButton, 200);
-        _addWordKey = AddHotkey(voiceCard, Loc.T("Add word shortcut"), AppShortcut.AddWordReplacement);
-        _addWordKey.MultiKey = true;
-
-        AddSection(commands, Loc.T("Text shortcuts"));
-        var textCard = AddCard(commands);
-        _textShortcutsToggle = AddToggle(textCard, Loc.T("Expand text shortcuts"),
-            Loc.T("Type a shortcut such as وع, press Space, and it becomes its saved text and images — in any app."),
-            toggle => _host.SetTextShortcutsEnabled(toggle.Checked));
-        var textButton = MakeButton(Loc.T("Edit…"), HudButton.Kind.Ghost);
-        textButton.Click += (_, _) => _host.EditTextShortcuts();
-        _textShortcutsRow = AddRow(textCard, Loc.T("Text shortcuts"),
-            Loc.F("{0} shortcuts", _host.Settings.TextShortcuts.Count), textButton, 200);
-
-        // ── Appearance ────────────────────────────────────────
-        var looks = AddPage(GlyphAppearance, Loc.T("Appearance"), Loc.T("Themes, and the pill you see while you speak."));
+        // Settings › Appearance
         AddSection(looks, Loc.T("Theme"));
         var themeCard = AddCard(looks);
         _themeGallery = new ThemeGallery();
@@ -519,48 +579,10 @@ internal sealed class AppWindow : Form, IGlassHost {
         IndexRow(pillCard, _hudGallery, Loc.T("Listening pill design"), Loc.T("Liquid Glass, Classic, Aurora, Glass, Neon, Minimal, Dots"));
         var previewButton = MakeButton(Loc.T("Show preview"), HudButton.Kind.Ghost);
         previewButton.Click += (_, _) => _host.PreviewHud();
-        AddRow(pillCard, Loc.T("Preview"), Loc.T("Slides the pill up for a few seconds."), previewButton, 200);
+        AddRow(pillCard, Loc.T("Preview"), Loc.T("Slides the pill up for a few seconds."), previewButton, 150);
 
-        // ── Settings ──────────────────────────────────────────
-        var settings = AddPage(GlyphSettings, Loc.T("Settings"), Loc.T("General options, language and app controls."));
-        AddSection(settings, Loc.T("Paste"));
-        var paste = AddCard(settings);
-        _enterToggle = AddToggle(paste, Loc.T("Press Enter after paste"), null,
-            toggle => _host.SetPressEnterAfterPaste(toggle.Checked));
-        _enterKey = AddHotkey(paste, Loc.T("Auto Enter shortcut"), AppShortcut.PressEnter);
-        _clipboardToggle = AddToggle(paste, Loc.T("Keep transcript on clipboard"), null,
-            toggle => _host.SetKeepTranscriptOnClipboard(toggle.Checked));
-        var profilesButton = MakeButton(Loc.T("Edit…"), HudButton.Kind.Ghost);
-        profilesButton.Click += (_, _) => _host.EditAppProfiles();
-        AddRow(paste, Loc.T("Per-app profiles"), Loc.T("Auto Enter, Auto Clean and Translate per app."), profilesButton, 200);
-
-        AddSection(settings, Loc.T("Language") + (Loc.Arabic ? "" : " · اللغة"));
-        var languageCard = AddCard(settings);
-        // Each name in its own language so it can be found whatever the current UI is.
-        _languageSeg = new HudSegmented { Items = ["English", "العربية"] };
-        _languageSeg.SelectedIndexChanged += (_, _) => {
-            if (!_syncing) {
-                _host.SetUiLanguage(_languageSeg.SelectedIndex == 1 ? Loc.ArabicCode : Loc.English);
-            }
-        };
-        AddRow(languageCard, Loc.T("Interface language"), Loc.T("EchoType restarts to apply it."), _languageSeg, 240);
-
-        AddSection(settings, Loc.T("App"));
-        var about = AddCard(settings);
-        _startupToggle = AddToggle(about, Loc.T("Start EchoType with Windows"), null,
-            toggle => _host.SetStartWithWindows(toggle.Checked));
-        var openLog = MakeButton(Loc.T("Open log"), HudButton.Kind.Ghost);
-        openLog.Click += (_, _) => _host.OpenLog();
-        AddRow(about, Loc.T("Diagnostics log"), Loc.T("Open the log when something goes wrong."), openLog, 160);
-        var setup = MakeButton(Loc.T("Run setup"), HudButton.Kind.Ghost);
-        setup.Click += (_, _) => _host.ShowSetupWizard();
-        AddRow(about, Loc.T("Setup"), Loc.T("Microphone, sign-in, recording mode and a test dictation."), setup, 160);
-        var quit = MakeButton(Loc.T("Quit"), HudButton.Kind.Danger);
-        quit.Click += (_, _) => _host.Quit();
-        AddRow(about, Loc.T("Quit EchoType"), Loc.T("Stops dictation and removes the tray icon."), quit, 160);
-
-        AddSection(settings, Loc.T("Updates & reliability"));
-        var updates = AddCard(settings);
+        // Settings › Updates
+        var updates = AddCard(updatesPage);
         _updateButton = MakeButton(Loc.T("Check now"), HudButton.Kind.Ghost);
         _updateButton.Click += (_, _) => {
             if (_host.UpdateAvailable) {
@@ -569,42 +591,55 @@ internal sealed class AppWindow : Form, IGlassHost {
                 _host.CheckForUpdates();
             }
         };
-        _updateRow = AddRow(updates, Loc.T("EchoType updates"), "", _updateButton, 200);
+        _updateRow = AddRow(updates, Loc.T("EchoType updates"), "", _updateButton, 160);
         var skip = MakeButton(Loc.T("Skip this version"), HudButton.Kind.Ghost);
         skip.Click += (_, _) => _host.SkipUpdate();
-        _skipUpdateRow = AddRow(updates, Loc.T("Not now"), Loc.T("No reminder until a newer version comes out."), skip, 200);
+        _skipUpdateRow = AddRow(updates, Loc.T("Not now"), Loc.T("No reminder until a newer version comes out."), skip, 180);
         _updatesToggle = AddToggle(updates, Loc.T("Check for updates automatically"), Loc.T("Once a day, from GitHub Releases."),
             toggle => _host.SetCheckForUpdates(toggle.Checked));
         _remoteSelectorsToggle = AddToggle(updates, Loc.T("Download page fixes"),
             Loc.T("When ChatGPT, Gemini or Claude change their page, a fix reaches you without a new version."),
             toggle => _host.SetRemoteSelectors(toggle.Checked));
-        _failoverToggle = AddToggle(updates, Loc.T("Switch models when one stops working"),
-            Loc.T("Signed out or page changed? EchoType moves to another signed-in model."),
-            toggle => _host.SetAutoFailover(toggle.Checked));
 
-        AddSection(settings, Loc.T("Backup"));
-        var backup = AddCard(settings);
+        // Settings › Advanced
+        AddSection(advanced, Loc.T("Backup"));
+        var backup = AddCard(advanced);
         var export = MakeButton(Loc.T("Export…"), HudButton.Kind.Ghost);
         export.Click += (_, _) => _host.ExportSettings();
-        AddRow(backup, Loc.T("Export settings"), Loc.T("Commands, word fixes, shortcuts and options in one file (no API key)."), export, 160);
+        AddRow(backup, Loc.T("Export settings"), Loc.T("Commands, word fixes, shortcuts and options in one file (no API key)."), export, 130);
         var import = MakeButton(Loc.T("Import…"), HudButton.Kind.Ghost);
         import.Click += (_, _) => _host.ImportSettings();
-        AddRow(backup, Loc.T("Import settings"), Loc.T("Merge a file exported on another PC or shared by a friend."), import, 160);
-
-        // ── Advanced ──────────────────────────────────────────
-        var advanced = AddPage(GlyphAdvanced, Loc.T("Advanced"), Loc.T("Options that used to live only in config.json."));
-        var advancedCard = AddCard(advanced);
-        _pillMs = MakeNumber(0, 600_000, 100, value => _host.SetProgressPillHideMs(value));
-        AddRow(advancedCard, Loc.T("Progress pill time (ms)"),
-            Loc.T("How long the Translate selection pill stays up. 0 keeps it until the work ends."), _pillMs, 170);
+        AddRow(backup, Loc.T("Import settings"), Loc.T("Merge a file exported on another PC or shared by a friend."), import, 130);
+        AddSection(advanced, Loc.T("History"));
+        var historyCard = AddCard(advanced);
+        _historyToggle = AddToggle(historyCard, Loc.T("Keep history"),
+            Loc.T("Stored only on this PC (%APPDATA%\\EchoType\\history.json)."),
+            toggle => _host.SetHistoryEnabled(toggle.Checked));
+        _historyLimit = MakeNumber(10, 5000, 10, value => _host.SetHistoryLimit(value));
+        AddRow(historyCard, Loc.T("Entries to keep"), Loc.T("The oldest are removed first."), _historyLimit, 150);
+        AddSection(advanced, Loc.T("Files & setup"));
+        var files = AddCard(advanced);
+        var setup = MakeButton(Loc.T("Run setup"), HudButton.Kind.Ghost);
+        setup.Click += (_, _) => _host.ShowSetupWizard();
+        AddRow(files, Loc.T("Setup"), Loc.T("Microphone, sign-in, recording mode and a test dictation."), setup, 140);
+        var openLog = MakeButton(Loc.T("Open log"), HudButton.Kind.Ghost);
+        openLog.Click += (_, _) => _host.OpenLog();
+        AddRow(files, Loc.T("Diagnostics log"), Loc.T("Open the log when something goes wrong."), openLog, 140);
         var sounds = MakeButton(Loc.T("Open folder"), HudButton.Kind.Ghost);
         sounds.Click += (_, _) => _host.OpenSoundsFolder();
-        AddRow(advancedCard, Loc.T("Custom sounds"), Loc.T("Put start.wav and done.wav here, then restart EchoType."), sounds, 160);
+        AddRow(files, Loc.T("Custom sounds"), Loc.T("Put start.wav and done.wav here, then restart EchoType."), sounds, 140);
         var config = MakeButton(Loc.T("Open folder"), HudButton.Kind.Ghost);
         config.Click += (_, _) => _host.OpenConfigFolder();
-        AddRow(advancedCard, Loc.T("Configuration folder"), Loc.T("config.json, selectors.json and history.json."), config, 160);
+        AddRow(files, Loc.T("Configuration folder"), Loc.T("config.json, selectors.json and history.json."), config, 140);
+        _pillMs = MakeNumber(0, 600_000, 100, value => _host.SetProgressPillHideMs(value));
+        AddRow(files, Loc.T("Progress pill time (ms)"),
+            Loc.T("How long the Translate selection pill stays up. 0 keeps it until the work ends."), _pillMs, 150);
 
-        // Search box in the header: finds any setting by its words and jumps to it.
+        _back = new HudBackButton { Visible = false };
+        _back.Click += (_, _) => GoBack();
+        _header.Controls.Add(_back);
+
+        // Search box on the Settings tab: finds any setting by its words and jumps to it.
         _search = new TextBox {
             BackColor = HudTheme.Surface,
             ForeColor = HudTheme.Ink,
@@ -621,7 +656,7 @@ internal sealed class AppWindow : Form, IGlassHost {
         });
         _searchField = new GlassField(_search);
         _header.Controls.Add(_searchField);
-        _header.Resize += (_, _) => PlaceSearch();
+        _header.Resize += (_, _) => PlaceHeader();
         _searchResults = new ListBox {
             Visible = false,
             BorderStyle = BorderStyle.FixedSingle,
@@ -650,17 +685,17 @@ internal sealed class AppWindow : Form, IGlassHost {
         _searchResults.Leave += (_, _) => _searchResults.Visible = false;
         Controls.Add(_searchResults);
 
-        // Dock order: the sidebar takes the full height, the header tops the rest.
+        // Dock order: the tab bar and the header first, the page fills the rest.
         Controls.Add(_scrollHost);
         Controls.Add(_header);
-        Controls.Add(_sidebar);
+        Controls.Add(_tabBar);
 
         _tick = new System.Windows.Forms.Timer { Interval = Animator.FrameMs };
         _tick.Tick += (_, _) => OnTick();
         // Model pages sign in, load and break on their own; refresh the Health card while it shows.
         _healthTick = new System.Windows.Forms.Timer { Interval = 2000 };
         _healthTick.Tick += (_, _) => {
-            if (Visible && _page == 0) {
+            if (Visible && _page is { } page && (page == _pages[0] || page == modelsPage)) {
                 SyncHealth();
             }
         };
@@ -671,12 +706,13 @@ internal sealed class AppWindow : Form, IGlassHost {
         host.UiChanged += OnHostChanged;
         Load += (_, _) => {
             HudTheme.ApplyChrome(this, paper: true);
+            SizeLikePhone();
             ApplyChromeMetrics();
-            ShowPage(_lastPage);
+            ShowPage(Tabs[Math.Clamp(_lastTab, 0, Tabs.Count - 1)]);
             SyncFromHost();
             _tick.Start();
             _healthTick.Start();
-            PlaceSearch();
+            PlaceHeader();
         };
         Resize += (_, _) => {
             Relayout();
@@ -718,7 +754,7 @@ internal sealed class AppWindow : Form, IGlassHost {
 
     protected override void OnMouseWheel(MouseEventArgs e) {
         base.OnMouseWheel(e);
-        // The wheel over the sidebar or header scrolls the page as well.
+        // The wheel over the tab bar or header scrolls the page as well.
         if (e is not HandledMouseEventArgs { Handled: true }) {
             _scrollHost.ScrollBy(-e.Delta / 120f * HudTheme.Dip(this, 96));
         }
@@ -729,12 +765,18 @@ internal sealed class AppWindow : Form, IGlassHost {
             StopCapture();
             e.Handled = true;
         } else if (e.Control && e.KeyCode == Keys.F && _capturing == null) {
+            ShowPage(_settingsPage);
             _search.Select();
             _search.SelectAll();
             e.Handled = true;
+        } else if ((e.KeyCode == Keys.Escape && !_search.Focused && !_searchResults.Focused || e.Alt && e.KeyCode == (Loc.Rtl ? Keys.Right : Keys.Left))
+            && _page?.Parent != null) {
+            GoBack();
+            e.Handled = true;
         } else if (e.Control && e.KeyCode == Keys.Tab && _capturing == null) {
-            // Ctrl+Tab / Ctrl+Shift+Tab step through the pages.
-            ShowPage((_page + (e.Shift ? _pages.Count - 1 : 1)) % _pages.Count);
+            // Ctrl+Tab / Ctrl+Shift+Tab step through the tabs.
+            var tabs = Tabs;
+            ShowPage(tabs[(tabs.IndexOf(TabOf(_page) ?? tabs[0]) + (e.Shift ? tabs.Count - 1 : 1)) % tabs.Count]);
             e.Handled = true;
         }
         base.OnKeyDown(e);
@@ -768,6 +810,9 @@ internal sealed class AppWindow : Form, IGlassHost {
         NativeMethods.SetForegroundWindow(Handle);
     }
 
+    /// <summary>Opens the tab with the text shortcuts (tray menu).</summary>
+    public void ShowTextShortcuts() => ShowPage(_shortcutsPage);
+
     private void OnHostChanged() {
         if (IsDisposed) {
             return;
@@ -795,8 +840,7 @@ internal sealed class AppWindow : Form, IGlassHost {
             _recordingSoundsToggle.SetSilent(s.RecordingSoundsEnabled);
             _longDictationToggle.SetSilent(s.LongDictation);
             _textShortcutsToggle.SetSilent(s.TextShortcutsEnabled);
-            _textShortcutsRow.Description = Loc.F("{0} shortcuts", s.TextShortcuts.Count);
-            _textShortcutsRow.Invalidate();
+            SyncTextShortcuts(s.TextShortcuts);
             _enterToggle.SetSilent(s.PressEnterAfterPaste);
             _clipboardToggle.SetSilent(s.KeepTranscriptOnClipboard);
             _startupToggle.SetSilent(s.StartWithWindows);
@@ -825,7 +869,6 @@ internal sealed class AppWindow : Form, IGlassHost {
             if (_capturing != _paletteKey) {
                 _paletteKey.Value = HotkeyNames.For(s.ActionPaletteChord);
             }
-            _allShortcuts.Reload(ShortcutOverview(s));
             SyncHealth(relayout: false);
             _languageSeg.SetSilent(Loc.Arabic ? 1 : 0);
             if (_capturing != _dictationKey) {
@@ -869,7 +912,7 @@ internal sealed class AppWindow : Form, IGlassHost {
                 return (c.DisplayName, HotkeyNames.For(c.Chord));
             }).ToList());
             _statusCard.Invalidate();
-            _sidebar.Invalidate();
+            _tabBar.Invalidate();
             Relayout();
         } finally {
             _syncing = false;
@@ -891,91 +934,39 @@ internal sealed class AppWindow : Form, IGlassHost {
                 HudTheme.StepWave(_bars, ref _smoothed, _host.MicLevel, _time, dt);
             }
             _statusCard.Invalidate();
-            _sidebar.Invalidate(new Rectangle(0, 0, _sidebar.Width, HudTheme.Dip(this, NavTopDip)));
         } else if (_smoothed > 0.01f) {
             _smoothed *= MathF.Pow(0.86f, dt / 0.031f);
             Array.Clear(_bars);
             _statusCard.Invalidate();
-            _sidebar.Invalidate(new Rectangle(0, 0, _sidebar.Width, HudTheme.Dip(this, NavTopDip)));
         }
     }
 
     // ── Painting ──────────────────────────────────────────────
 
-    private void OnSidebarPaint(object? sender, PaintEventArgs e) {
-        HudTheme.Prepare(e.Graphics);
-        int w = _sidebar.Width;
-
-        // Brand: a rounded accent tile with a white voice wave that moves while you speak.
-        int markSize = HudTheme.Dip(this, 34);
-        var mark = Loc.Mirror(new Rectangle(HudTheme.Dip(this, 22), HudTheme.Dip(this, 26), markSize, markSize), w);
-        Glass.DrawAccent(e.Graphics, new RectangleF(mark.X + 0.5f, mark.Y + 0.5f, mark.Width - 1, mark.Height - 1), HudTheme.Dip(this, 11));
-        float[] rest = [0.38f, 0.7f, 1f, 0.62f, 0.34f];
-        float barW = HudTheme.DipF(this, 2.6f);
-        float barGap = HudTheme.DipF(this, 2.4f);
-        float barsW = rest.Length * barW + (rest.Length - 1) * barGap;
-        float barX = mark.Left + (mark.Width - barsW) / 2f;
-        float midY = mark.Top + mark.Height / 2f;
-        float maxBar = mark.Height * 0.56f;
-        bool listening = _host.Phase == AppPhase.Listening;
-        using (var white = new SolidBrush(HudTheme.OnAccent)) {
-            for (int i = 0; i < rest.Length; i++) {
-                float live = listening ? _bars[Math.Min(_bars.Length - 1, 6 + i * 3)] : 0f;
-                float h = Math.Max(barW, maxBar * Math.Clamp(rest[i] * (0.55f + 0.45f * _smoothed) + live * 0.5f, 0.2f, 1f));
-                using var bar = HudTheme.Rounded(new RectangleF(barX + i * (barW + barGap), midY - h / 2f, barW, h), barW / 2f);
-                e.Graphics.FillPath(white, bar);
-            }
+    /// <summary>The floating bar and the capsule behind the current tab.</summary>
+    private void PaintTabBar(Graphics g) {
+        var tabs = Tabs;
+        if (tabs.Count == 0) {
+            return;
         }
-
-        int textLeft = HudTheme.Dip(this, 22 + 34 + 12);
-        int textWidth = Math.Max(0, w - textLeft - HudTheme.Dip(this, 16));
-        const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
-        TextRenderer.DrawText(e.Graphics, "EchoType", HudTheme.Caption,
-            Loc.Mirror(new Rectangle(textLeft, HudTheme.Dip(this, 24), textWidth, HudTheme.Dip(this, 22)), w),
-            HudTheme.Ink, Loc.Flags(flags));
-
-        // Phase: a small status dot (pulsing while listening) and its label.
-        Color accent = HudTheme.PaperAccent(_host.Phase, _host.LoggedIn, _host.Online, _host.PageReady);
-        float pulse = listening ? 0.6f + 0.4f * MathF.Sin(_time * 5.5f) : 1f;
-        float dotR = HudTheme.DipF(this, 3.5f);
-        float dotX = textLeft + dotR;
-        float dotY = HudTheme.DipF(this, 49 + 7);
-        if (Loc.Rtl) {
-            dotX = w - dotX;
-        }
-        using (var dot = new SolidBrush(Color.FromArgb((int)(255 * pulse), accent))) {
-            e.Graphics.FillEllipse(dot, dotX - dotR, dotY - dotR, dotR * 2, dotR * 2);
-        }
-        int phaseLeft = textLeft + HudTheme.Dip(this, 12);
-        TextRenderer.DrawText(e.Graphics, HudTheme.PhaseLabel(_host.Phase, _host.LoggedIn, _host.Online, _host.PageReady),
-            HudTheme.Tiny,
-            Loc.Mirror(new Rectangle(phaseLeft, HudTheme.Dip(this, 48), Math.Max(0, textWidth - HudTheme.Dip(this, 12)), HudTheme.Dip(this, 16)), w),
-            HudTheme.InkSoft, Loc.Flags(flags));
-
-        TextRenderer.DrawText(e.Graphics, Loc.F("Version {0}", _version), HudTheme.Tiny,
-            Loc.Mirror(new Rectangle(HudTheme.Dip(this, 26), _sidebar.Height - HudTheme.Dip(this, 40), textWidth, HudTheme.Dip(this, 18)), w),
-            HudTheme.InkMuted, Loc.Flags(flags));
-    }
-
-    /// <summary>The floating sheet and the capsule behind the current page's link.</summary>
-    private void PaintSidebarGlass(Graphics g) {
-        float m = HudTheme.DipF(this, 10);
         float dip = HudTheme.DipF(this, 1);
-        var sheet = Loc.Mirror(new RectangleF(m, m, _sidebar.Width - m * 1.4f, _sidebar.Height - m * 2), _sidebar.Width);
-        float radius = HudTheme.DipF(this, 24);
+        var nav = tabs[0].Nav!;
+        float inset = 6 * dip;
+        float left = tabs.Min(t => t.Nav!.Left);
+        float right = tabs.Max(t => t.Nav!.Right);
+        var sheet = new RectangleF(left - inset, nav.Top - inset, right - left + inset * 2, nav.Height + inset * 2);
+        float radius = 26 * dip;
         Glass.Shadow(g, sheet, radius, dip);
-        Glass.Draw(g, sheet, radius, 0.85f);
-        if (_navSlide.Value < 0 || _pages.Count == 0) {
+        Glass.Draw(g, sheet, radius, HudTheme.IsDark ? 1.2f : 1.1f);
+        if (_navSlide.Value < 0) {
             return;
         }
         // Stretches along its path while it moves, like a drop.
         float speed = Math.Min(14 * dip, MathF.Abs(_navSlide.Velocity) * 0.012f);
-        var nav = _pages[0].Nav;
-        var capsule = new RectangleF(nav.Left + 0.5f, _navSlide.Value - speed / 2, nav.Width - 1, nav.Height - 1 + speed);
-        capsule.Inflate(-speed * 0.22f, 0);
-        float r = Math.Min(nav.Height, capsule.Height) / 2f;
-        Glass.Shadow(g, capsule, r, dip * 0.6f);
-        Glass.Draw(g, capsule, r, HudTheme.IsDark ? 2f : 1.5f);
+        var capsule = new RectangleF(_navSlide.Value + 0.5f - speed / 2, nav.Top + 0.5f, nav.Width - 1 + speed, nav.Height - 1);
+        capsule.Inflate(0, -speed * 0.22f);
+        Glass.Shadow(g, capsule, 20 * dip, dip * 0.6f);
+        Glass.Draw(g, capsule, 20 * dip, HudTheme.IsDark ? 2.4f : 1.6f);
     }
 
     /// <summary>The form is the bottom of the glass stack: the wallpaper.</summary>
@@ -985,31 +976,33 @@ internal sealed class AppWindow : Form, IGlassHost {
 
     private void OnHeaderPaint(object? sender, PaintEventArgs e) {
         HudTheme.Prepare(e.Graphics);
-        if (_pages.Count == 0) {
+        if (_page is not { } page) {
             return;
         }
-        var page = _pages[_page];
         int w = _header.Width;
-        int left = HudTheme.Dip(this, PagePadDip + 4);
-        int right = Math.Max(left + 40, w - left - SearchWidth() - HudTheme.Dip(this, 16));
+        int pad = ColumnLeft(w) + HudTheme.Dip(this, 4);
+        int left = pad + (page.Parent == null ? 0 : HudTheme.Dip(this, 52));
+        bool subtitle = page != _settingsPage;
         const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
         // GDI text has no opacity, so the fade is a blend from the page colour.
         float shown = Math.Clamp(_titleIn.Value, 0, 1);
         int slide = (int)((1 - _titleIn.Value) * HudTheme.Dip(this, 18));
         TextRenderer.DrawText(e.Graphics, page.Title, HudTheme.Hero,
-            Loc.Mirror(new Rectangle(left + slide, HudTheme.Dip(this, 28), right - left, HudTheme.Dip(this, 38)), w),
-            HudTheme.Lerp(HudTheme.Paper, HudTheme.Ink, shown), Loc.Flags(flags));
-        // The subtitle may run under the caption buttons; they sit higher.
-        TextRenderer.DrawText(e.Graphics, page.Subtitle, HudTheme.Small,
-            Loc.Mirror(new Rectangle(left + slide * 2, HudTheme.Dip(this, 68), w - left * 2, HudTheme.Dip(this, 20)), w),
-            HudTheme.Lerp(HudTheme.Paper, HudTheme.InkMuted, shown), Loc.Flags(flags));
+            Loc.Mirror(new Rectangle(left + slide, HudTheme.Dip(this, subtitle ? 10 : 2), Math.Max(0, w - left - pad), HudTheme.Dip(this, 42)), w),
+            HudTheme.Lerp(HudTheme.Paper, HudTheme.Ink, shown), Loc.Flags(flags | TextFormatFlags.VerticalCenter));
+        if (subtitle) {
+            TextRenderer.DrawText(e.Graphics, page.Subtitle, HudTheme.Small,
+                Loc.Mirror(new Rectangle(left + slide * 2, HudTheme.Dip(this, 52), Math.Max(0, w - left - pad), HudTheme.Dip(this, 24)), w),
+                HudTheme.Lerp(HudTheme.Paper, HudTheme.InkMuted, shown), Loc.Flags(flags));
+        }
     }
 
     private void OnStatusCardPaint(object? sender, PaintEventArgs e) {
         HudTheme.Prepare(e.Graphics);
         int cw = _statusCard.Width;
         int left = HudTheme.Dip(this, 28);
-        int trailing = cw - _loginButton.Width - HudTheme.Dip(this, 24 + 20);
+        int trailing = cw - left;
+        int area = _loginButton.Top;
         bool listening = _host.Phase == AppPhase.Listening;
         int waveWidth = HudTheme.Dip(this, 132);
         int textWidth = Math.Max(0, trailing - left - (listening ? waveWidth + HudTheme.Dip(this, 16) : 0));
@@ -1022,7 +1015,7 @@ internal sealed class AppWindow : Form, IGlassHost {
         int titleH = HudTheme.Dip(this, 36);
         int bodyH = HudTheme.Dip(this, 20);
         int gap = HudTheme.Dip(this, 6);
-        int top = (_statusCard.Height - chipH - gap - titleH - bodyH) / 2;
+        int top = (area - chipH - gap - titleH - bodyH) / 2 + HudTheme.Dip(this, 4);
         const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
 
         // Status line: a coloured dot and the model, like a small eyebrow above the phase.
@@ -1054,7 +1047,7 @@ internal sealed class AppWindow : Form, IGlassHost {
 
         if (listening) {
             int waveH = HudTheme.Dip(this, 40);
-            var wave = Loc.Mirror(new Rectangle(trailing - waveWidth, (_statusCard.Height - waveH) / 2, waveWidth, waveH), cw);
+            var wave = Loc.Mirror(new Rectangle(trailing - waveWidth, (area - waveH) / 2, waveWidth, waveH), cw);
             HudTheme.DrawWave(e.Graphics, wave, _bars, HudTheme.OnAccent, HudTheme.DipF(this, 18));
         }
     }
@@ -1085,36 +1078,70 @@ internal sealed class AppWindow : Form, IGlassHost {
 
     // ── Layout ────────────────────────────────────────────────
 
+    /// <summary>A tall phone-like window, as large as the screen allows.</summary>
+    private void SizeLikePhone() {
+        var screen = Screen.FromControl(this).WorkingArea;
+        MinimumSize = new Size(HudTheme.Dip(this, 400), Math.Min(screen.Height, HudTheme.Dip(this, 560)));
+        Size = new Size(HudTheme.Dip(this, 500), Math.Min(screen.Height - HudTheme.Dip(this, 24), HudTheme.Dip(this, 860)));
+        Location = new Point(screen.Left + (screen.Width - Width) / 2, screen.Top + (screen.Height - Height) / 2);
+    }
+
+    /// <summary>Leading edge of the content column in a surface <paramref name="width"/> wide.</summary>
+    private int ColumnLeft(int width) =>
+        Math.Max(HudTheme.Dip(this, PagePadDip), (width - HudTheme.Dip(this, MaxContentDip)) / 2);
+
     private void ApplyChromeMetrics() {
-        _sidebar.Width = HudTheme.Dip(this, SidebarWidthDip);
+        _tabBar.Height = HudTheme.Dip(this, TabBarHeightDip);
         _header.Height = HudTheme.Dip(this, HeaderHeightDip);
         foreach (var combo in new[] { _translateLanguage, _translateSelectionLanguage, _translationProvider }) {
             combo.ItemHeight = HudTheme.Dip(this, 30);
         }
     }
 
-    private void ShowPage(int index) {
-        index = Math.Clamp(index, 0, _pages.Count - 1);
+    private static Page? TabOf(Page? page) => page?.Parent ?? page;
+
+    private void GoBack() {
+        if (_page?.Parent is { } parent) {
+            ShowPage(parent);
+        }
+    }
+
+    private void ShowPage(Page page) {
         StopCapture();
-        int direction = !_shownOnce ? 0 : Math.Sign(index - _page);
-        _shownOnce = true;
-        _page = index;
-        _lastPage = index;
-        for (int i = 0; i < _pages.Count; i++) {
-            _pages[i].Nav.Selected = i == index;
+        var tabs = Tabs;
+        Page tab = TabOf(page)!;
+        int direction = _page == null || page == _page ? 0
+            : page.Parent == _page ? 1
+            : _page.Parent == page ? -1
+            : Math.Sign(tabs.IndexOf(tab) - tabs.IndexOf(TabOf(_page)!));
+        bool changed = _page != null && page != _page;
+        bool focusLost = _page != null && page != _page && _page.Body.ContainsFocus;
+        _page = page;
+        _lastTab = tabs.IndexOf(tab);
+        foreach (var t in tabs) {
+            t.Nav!.Selected = t == tab;
         }
         _scrollHost.SuspendLayout();
-        _scrollHost.Swap(_pages[index].Body, direction);
-        for (int i = 0; i < _pages.Count; i++) {
-            _pages[i].Body.Visible = i == index;
+        _scrollHost.Swap(page.Body, direction);
+        page.Body.Visible = true;
+        foreach (var p in _pages) {
+            if (p != page) {
+                p.Body.Visible = false;
+            }
         }
         _scrollHost.ResumeLayout();
+        _back.Visible = page.Parent != null;
+        _searchField.Visible = page == _settingsPage;
+        _searchResults.Visible = false;
+        if (focusLost) {
+            ActiveControl = page.Parent != null ? _back : tab.Nav;
+        }
         Relayout();
-        if (direction != 0) {
+        if (changed) {
             _titleIn.Snap(0);
             _titleIn.Target = 1;
-            _navSlide.Target = _pages[index].Nav.Top;
-            Animator.Start(_sidebar, StepPageChange);
+            _navSlide.Target = tab.Nav!.Left;
+            Animator.Start(_tabBar, StepPageChange);
         }
         _header.Invalidate();
     }
@@ -1122,32 +1149,36 @@ internal sealed class AppWindow : Form, IGlassHost {
     private bool StepPageChange(float dt) {
         bool moving = _navSlide.Step(dt);
         bool title = _titleIn.Step(dt);
-        // Children repaint too: the capsule passes behind the links.
-        _sidebar.Invalidate(new Rectangle(0, _pages[0].Nav.Top - HudTheme.Dip(this, 12), _sidebar.Width,
-            _pages[^1].Nav.Bottom - _pages[0].Nav.Top + HudTheme.Dip(this, 24)), invalidateChildren: true);
+        if (moving) {
+            // Children repaint too: the capsule passes behind the tabs.
+            _tabBar.Invalidate(invalidateChildren: true);
+        }
         _header.Invalidate();
         return moving || title;
     }
 
     private void Relayout() {
-        if (_pages.Count == 0 || _layingOut) {
+        if (_page is not { } page || _layingOut) {
             return;
         }
         _layingOut = true;
         try {
-            int navX = HudTheme.Dip(this, 18);
-            int navY = HudTheme.Dip(this, NavTopDip);
-            int navW = _sidebar.Width - navX * 2 + HudTheme.Dip(this, 4);
-            foreach (var p in _pages) {
-                p.Nav.Bounds = Loc.Mirror(new Rectangle(navX, navY, navW, HudTheme.Dip(this, 40)), _sidebar.Width);
-                navY += HudTheme.Dip(this, 44);
+            var tabs = Tabs;
+            int edge = ColumnLeft(_tabBar.Width) - HudTheme.Dip(this, 2);
+            int slot = (_tabBar.Width - edge * 2) / tabs.Count;
+            int navH = HudTheme.Dip(this, 60);
+            for (int i = 0; i < tabs.Count; i++) {
+                var bounds = Loc.Mirror(new Rectangle(edge + i * slot, HudTheme.Dip(this, 12), slot, navH), _tabBar.Width);
+                if (tabs[i].Nav!.Bounds != bounds) {
+                    tabs[i].Nav!.Bounds = bounds;
+                    _tabBar.Invalidate(invalidateChildren: true);
+                }
             }
-
-            var page = _pages[_page];
+            int at = TabOf(page)!.Nav!.Left;
             if (_navSlide.Value < 0 || _navSlide.Settled) {
-                _navSlide.Snap(page.Nav.Top);
+                _navSlide.Snap(at);
             } else {
-                _navSlide.Target = page.Nav.Top;
+                _navSlide.Target = at;
             }
             int width = _scrollHost.Width;
             int height = LayoutPage(page, width);
@@ -1160,13 +1191,18 @@ internal sealed class AppWindow : Form, IGlassHost {
 
     /// <summary>Stacks the page's section labels and cards; returns the content height.</summary>
     private int LayoutPage(Page page, int width) {
-        int pad = HudTheme.Dip(this, PagePadDip);
+        int pad = ColumnLeft(width);
         int inner = Math.Max(HudTheme.Dip(this, 280), width - pad * 2);
         int y = 0;
         bool first = true;
         foreach (var block in page.Blocks) {
+            bool show = !_collapsed.Contains(block);
+            block.Visible = show;
+            if (!show) {
+                continue;
+            }
             if (block is HudSectionLabel) {
-                int h = HudTheme.Dip(this, first ? 28 : 46);
+                int h = HudTheme.Dip(this, first ? 28 : 44);
                 block.SetBounds(pad, y, inner, h);
                 y += h;
             } else if (block is HudCard card) {
@@ -1177,26 +1213,25 @@ internal sealed class AppWindow : Form, IGlassHost {
                     LayoutCard(card);
                 }
                 card.Location = new Point(pad, y);
-                y += card.Height + HudTheme.Dip(this, card == _statusCard ? 10 : 6);
+                y += card.Height + HudTheme.Dip(this, 12);
                 card.Invalidate();
             }
             first = false;
         }
-        return y + HudTheme.Dip(this, 24);
+        return y + HudTheme.Dip(this, 12);
     }
 
     private void LayoutStatusCard() {
-        _statusCard.Height = HudTheme.Dip(this, 136);
-        int w = Math.Min(HudTheme.Dip(this, 220), _statusCard.Width / 2);
-        int h = HudTheme.Dip(this, 42);
-        var r = new Rectangle(_statusCard.Width - w - HudTheme.Dip(this, 24), (_statusCard.Height - h) / 2, w, h);
-        _loginButton.Bounds = Loc.Mirror(r, _statusCard.Width);
+        int pad = HudTheme.Dip(this, 20);
+        int h = HudTheme.Dip(this, 44);
+        _statusCard.Height = HudTheme.Dip(this, 184);
+        _loginButton.Bounds = new Rectangle(pad, _statusCard.Height - h - HudTheme.Dip(this, 18), _statusCard.Width - pad * 2, h);
     }
 
     /// <summary>Stacks a card's rows full width, a hairline gap between each.</summary>
     private void LayoutCard(HudCard card) {
-        int padX = HudTheme.Dip(this, 20);
-        int padY = HudTheme.Dip(this, 4);
+        int padX = card.Bare ? 0 : HudTheme.Dip(this, 18);
+        int padY = card.Bare ? 0 : HudTheme.Dip(this, 4);
         int gap = Math.Max(1, HudTheme.Dip(this, 1));
         int inner = Math.Max(40, card.Width - padX * 2);
         int y = padY;
@@ -1207,6 +1242,14 @@ internal sealed class AppWindow : Form, IGlassHost {
                 continue;
             }
             int h = _rowHeights.TryGetValue(child, out int dip) ? HudTheme.Dip(this, dip) : child.Height;
+            // Long descriptions wrap; the row grows with them.
+            int text = child switch {
+                HudToggleRow row => row.MeasureHeight(inner),
+                HudSettingRow row => row.MeasureHeight(inner),
+                HudLinkRow row => row.MeasureHeight(inner),
+                _ => 0,
+            };
+            h = Math.Max(h, text + HudTheme.Dip(this, 22));
             if (child is HudCommandList) {
                 // Breathing room above and below the list.
                 h += HudTheme.Dip(this, 12);
@@ -1219,41 +1262,50 @@ internal sealed class AppWindow : Form, IGlassHost {
 
     // ── Building blocks ───────────────────────────────────────
 
-    private Page AddPage(string glyph, string title, string subtitle) {
+    /// <summary>A page with a tab of its own in the bottom bar.</summary>
+    private Page AddTab(string glyph, string title, string subtitle) {
         var nav = new HudNavItem { Glyph = glyph, Text = title };
-        int index = _pages.Count;
-        nav.Click += (_, _) => ShowPage(index);
-        _sidebar.Controls.Add(nav);
+        _tabBar.Controls.Add(nav);
+        var page = NewPage(title, subtitle, nav, null);
+        nav.Click += (_, _) => ShowPage(page);
+        return page;
+    }
+
+    /// <summary>A page opened from a row on <paramref name="parent"/>.</summary>
+    private Page AddSubPage(Page parent, string title, string subtitle) => NewPage(title, subtitle, null, parent);
+
+    private Page NewPage(string title, string subtitle, HudNavItem? nav, Page? parent) {
         var body = new GlassPanel { BackColor = HudTheme.Paper, Visible = false };
         body.Decorate += g => {
             foreach (Control child in body.Controls) {
-                if (child is HudCard card) {
+                if (child is HudCard { Visible: true, Bare: false } card) {
                     Glass.Shadow(g, card.Bounds, card.Radius, HudTheme.DipF(this, 1));
                 }
             }
         };
         _scrollHost.Controls.Add(body);
-        var page = new Page { Nav = nav, Body = body, Title = title, Subtitle = subtitle };
+        var page = new Page { Nav = nav, Parent = parent, Body = body, Title = title, Subtitle = subtitle };
         _pages.Add(page);
         return page;
     }
 
-    private static void AddSection(Page page, string text) {
+    private static HudSectionLabel AddSection(Page page, string text) {
         var label = new HudSectionLabel { Text = text };
         page.Body.Controls.Add(label);
         page.Blocks.Add(label);
+        return label;
     }
 
     private HudCard AddCard(Page page) {
         var card = new HudCard();
         page.Body.Controls.Add(card);
         page.Blocks.Add(card);
-        _cardPage[card] = _pages.IndexOf(page);
+        _cardPage[card] = page;
         return card;
     }
 
     private void IndexRow(HudCard card, Control row, string title, string? description) {
-        if (_cardPage.TryGetValue(card, out int page) && !string.IsNullOrWhiteSpace(title)) {
+        if (_cardPage.TryGetValue(card, out Page? page) && !string.IsNullOrWhiteSpace(title)) {
             _searchIndex.Add(new SearchEntry(title, description, page, row));
         }
     }
@@ -1296,6 +1348,18 @@ internal sealed class AppWindow : Form, IGlassHost {
         AddRowControl(card, row, 62);
         IndexRow(card, row, title, Loc.T("Shortcut"));
         return row;
+    }
+
+    /// <summary>A row that opens a page.</summary>
+    private void AddLink(HudCard card, string glyph, Page target, string description) =>
+        AddLink(card, glyph, target.Title, description, () => ShowPage(target));
+
+    /// <summary>A row that opens a page or a dialog.</summary>
+    private void AddLink(HudCard card, string glyph, string title, string description, Action open) {
+        var row = new HudLinkRow { Glyph = glyph, Text = title, Description = description };
+        row.Click += (_, _) => open();
+        AddRowControl(card, row, 66);
+        IndexRow(card, row, title, description);
     }
 
     private HudToggleRow AddToggle(HudCard card, string text, string? description, Action<HudToggleRow> changed) {
@@ -1532,6 +1596,48 @@ internal sealed class AppWindow : Form, IGlassHost {
         public override string ToString() => Name;
     }
 
+    // ── Text shortcuts ────────────────────────────────────
+
+    /// <summary>Rebuilds the list on the Shortcuts tab when a shortcut was added, changed or removed.</summary>
+    private void SyncTextShortcuts(List<TextShortcut> shortcuts) {
+        var next = shortcuts.Select(s => (s, s.Trigger, PreviewOf(s))).ToList();
+        if (next.SequenceEqual(_shortcutsShown) && _shortcutsCard.Controls.Count > 0) {
+            return;
+        }
+        _shortcutsShown = next;
+        _shortcutsLabel.Text = shortcuts.Count == 0 ? Loc.T("Your shortcuts") : Loc.T("Your shortcuts") + " (" + shortcuts.Count + ")";
+        _shortcutsLabel.Invalidate();
+        foreach (Control old in _shortcutsCard.Controls.Cast<Control>().ToList()) {
+            _rowHeights.Remove(old);
+            old.Dispose();
+        }
+        foreach (var (item, trigger, preview) in next) {
+            var row = new HudTextShortcutRow(trigger, preview);
+            // Deferred: saving rebuilds this list, which disposes the row being clicked.
+            row.EditRequested += (_, _) => BeginInvoke(() => _host.EditTextShortcut(item));
+            row.DeleteRequested += (_, _) => BeginInvoke(() => _host.DeleteTextShortcut(item));
+            AddRowControl(_shortcutsCard, row, 58);
+        }
+        if (next.Count == 0) {
+            AddRowControl(_shortcutsCard, new HudSettingRow {
+                Title = Loc.T("No shortcuts yet"),
+                Description = Loc.T("Click New shortcut to add your first one."),
+            }, 66);
+        }
+    }
+
+    private static string PreviewOf(TextShortcut shortcut) {
+        var parts = shortcut.ContentParts();
+        string text = string.Join(' ', string.Concat(parts.Where(p => p.IsText).Select(p => p.Text))
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length > 120) {
+            text = text[..119] + "…";
+        }
+        int images = parts.Count(p => p.IsImage);
+        string count = images == 0 ? "" : images == 1 ? Loc.T("1 image") : Loc.F("{0} images", images);
+        return text.Length == 0 ? count : count.Length == 0 ? text : count + " · " + text;
+    }
+
     // ── Health ────────────────────────────────────────────
 
     private void SyncHealth(bool relayout = true) {
@@ -1564,6 +1670,20 @@ internal sealed class AppWindow : Form, IGlassHost {
             }
             row.Invalidate();
         }
+        // Home only speaks up when something needs doing.
+        var problem = items.Where(h => h.Level is HealthLevel.Error or HealthLevel.Warning && h.FixLabel != null)
+            .OrderByDescending(h => h.Level).FirstOrDefault();
+        changed |= SetCollapsed(_problemLabel, problem == null, relayout: false);
+        changed |= SetCollapsed(_problemCard, problem == null, relayout: false);
+        if (problem != null) {
+            changed |= _problemRow.Description != problem.Status;
+            _problemId = problem.Id;
+            _problemRow.Title = problem.Title;
+            _problemRow.Description = problem.Status;
+            _problemRow.DescriptionColor = problem.Level == HealthLevel.Error ? HudTheme.Negative : HudTheme.Caution;
+            _problemButton.Text = problem.FixLabel!;
+            _problemRow.Invalidate();
+        }
         if (changed && relayout) {
             Relayout();
         }
@@ -1578,50 +1698,17 @@ internal sealed class AppWindow : Form, IGlassHost {
         return changed;
     }
 
-    /// <summary>Every shortcut that is set, for the overview on the Shortcuts page.</summary>
-    private static List<(string Name, string Shortcut)> ShortcutOverview(Settings s) {
-        var list = new List<(string, string)>();
-        void Chord(string name, HotkeyChord chord) {
-            if (!chord.IsEmpty) list.Add((Loc.T(name), HotkeyNames.For(chord)));
-        }
-        void Key(string name, int vk) {
-            if (vk > 0) list.Add((Loc.T(name), HotkeyNames.For(vk)));
-        }
-        Chord("Dictation", s.DictationChord);
-        Chord("Second dictation key", s.SecondDictationChord);
-        Chord("Action palette", s.ActionPaletteChord);
-        Key("Ask model", s.AskModelVk);
-        Chord("Translate speech", s.TranslateChord);
-        Chord("Translate selection", s.TranslateSelectionChord);
-        Chord("Add word replacement", s.AddWordReplacementChord);
-        Chord("Paste last result", s.PasteLastChord);
-        Key("Auto Enter on/off", s.PressEnterToggleVk);
-        Key("Auto Clean on/off", s.AutoCleanToggleVk);
-        Key("Switch to ChatGPT", s.ChatGptSwitchVk);
-        Key("Switch to Gemini", s.GeminiSwitchVk);
-        Key("Switch to Claude", s.ClaudeSwitchVk);
-        Key("Open model window", s.OpenModelWindowVk);
-        Key("ChatGPT window", s.OpenChatGptWindowVk);
-        Key("Gemini window", s.OpenGeminiWindowVk);
-        Key("Claude window", s.OpenClaudeWindowVk);
-        foreach (var cmd in s.ActiveCommands) {
-            if (!cmd.Chord.IsEmpty) list.Add((cmd.DisplayName, HotkeyNames.For(cmd.Chord)));
-        }
-        return list;
-    }
-
     // ── Search ────────────────────────────────────────────
 
-    private int SearchWidth() => HudTheme.Dip(this, 240);
-
-    private void PlaceSearch() {
+    private void PlaceHeader() {
         if (_searchField == null) {
             return;
         }
-        int w = SearchWidth();
-        int pad = HudTheme.Dip(this, PagePadDip);
-        var r = new Rectangle(_header.Width - pad - w, HudTheme.Dip(this, 28), w, HudTheme.Dip(this, 36));
-        _searchField.Bounds = Loc.Mirror(r, _header.Width);
+        int w = _header.Width;
+        int pad = ColumnLeft(w);
+        int size = HudTheme.Dip(this, 40);
+        _back.Bounds = Loc.Mirror(new Rectangle(pad, HudTheme.Dip(this, 12), size, size), w);
+        _searchField.Bounds = new Rectangle(pad, HudTheme.Dip(this, 46), w - pad * 2, HudTheme.Dip(this, 38));
     }
 
     private void UpdateSearch() {
@@ -1632,7 +1719,7 @@ internal sealed class AppWindow : Form, IGlassHost {
         }
         var words = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         _searchShown = _searchIndex
-            .Where(e => words.All(w => (e.Title + " " + e.Description + " " + _pages[e.Page].Title)
+            .Where(e => words.All(w => (e.Title + " " + e.Description + " " + e.Page.Title)
                 .Contains(w, StringComparison.CurrentCultureIgnoreCase)))
             .GroupBy(e => e.Row).Select(g => g.First())
             .Take(12)
@@ -1640,16 +1727,16 @@ internal sealed class AppWindow : Form, IGlassHost {
         _searchResults.BeginUpdate();
         _searchResults.Items.Clear();
         foreach (var e in _searchShown) {
-            _searchResults.Items.Add(e.Title + "   ·   " + _pages[e.Page].Title);
+            _searchResults.Items.Add(e.Title + "   ·   " + e.Page.Title);
         }
         if (_searchShown.Count == 0) {
             _searchResults.Items.Add(Loc.T("No matching settings"));
         }
         _searchResults.EndUpdate();
         int itemH = _searchResults.ItemHeight;
-        int w = HudTheme.Dip(this, 360);
+        int w = _searchField.Width;
         var origin = PointToClient(_header.PointToScreen(_searchField.Location));
-        int x = Loc.Rtl ? origin.X : origin.X + _searchField.Width - w;
+        int x = origin.X;
         _searchResults.Bounds = new Rectangle(Math.Max(0, x), origin.Y + _searchField.Height + 4, w,
             Math.Min(12, Math.Max(1, _searchResults.Items.Count)) * itemH + 4);
         _searchResults.Visible = true;
@@ -1690,7 +1777,7 @@ internal sealed class AppWindow : Form, IGlassHost {
         _scrollHost.Reveal(entry.Row);
         if (entry.Row is HudSettingRow row && row.Controls.Count > 0 && row.Controls[0].CanFocus) {
             row.Controls[0].Focus();
-        } else if (entry.Row.CanFocus) {
+        } else if (entry.Row is not HudSettingRow && entry.Row.CanFocus) {
             entry.Row.Focus();
         }
     }

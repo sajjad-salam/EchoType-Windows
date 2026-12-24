@@ -259,7 +259,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         _recordingModeRoot.DropDownItems.Add(_toggleModeItem);
         SyncRecordingModeMenu();
 
-        // One submenu per topic, in the same order as the main window's sidebar pages.
+        // One submenu per topic, in the same order as the main window.
         var dictationRoot = new ToolStripMenuItem(Loc.T("Dictation"));
         dictationRoot.DropDownItems.Add(_muteOthersItem);
         dictationRoot.DropDownItems.Add(_longDictationItem);
@@ -302,7 +302,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         commandsRoot.DropDownItems.Add(Loc.T("Find & replace…"), null, (_, _) => EditWordReplacements());
         commandsRoot.DropDownItems.Add(new ToolStripSeparator());
         commandsRoot.DropDownItems.Add(_textShortcutsItem);
-        commandsRoot.DropDownItems.Add(Loc.T("Text shortcuts…"), null, (_, _) => EditTextShortcuts());
+        commandsRoot.DropDownItems.Add(Loc.T("Text shortcuts…"), null, (_, _) => ShowTextShortcuts());
 
         var pasteRoot = new ToolStripMenuItem(Loc.T("Paste"));
         pasteRoot.DropDownItems.Add(_pressEnterShortcutItem);
@@ -330,6 +330,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
         menu.Items.Add(Loc.T("Open EchoType"), null, (_, _) => ShowAppWindow());
+        menu.Items.Add(Loc.T("New shortcut…"), null, (_, _) => EditTextShortcut(null));
         menu.Items.Add(Loc.T("History…"), null, (_, _) => OpenHistory());
         menu.Items.Add(_pasteLastItem);
         menu.Items.Add(_addWordReplacementItem);
@@ -646,23 +647,36 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         }
     }
 
-    private void EditTextShortcuts() {
+    private void ShowTextShortcuts() {
+        ShowAppWindow();
+        _window?.ShowTextShortcuts();
+    }
+
+    /// <summary>Opens the one-screen editor for <paramref name="existing"/>, or for a new shortcut when null.</summary>
+    private void EditTextShortcut(TextShortcut? existing) {
         if (_textShortcutsUiOpen) {
             return;
         }
         _textShortcutsUiOpen = true;
         try {
-            using var form = new TextShortcutsForm(_settings.TextShortcuts);
+            using var form = new TextShortcutForm(existing,
+                _settings.TextShortcuts.Where(s => !ReferenceEquals(s, existing)).Select(s => s.Trigger));
             IWin32Window? owner = _window is { Visible: true, IsDisposed: false } ? _window : null;
+            if (owner == null) {
+                form.StartPosition = FormStartPosition.CenterScreen;
+            }
             if (form.ShowDialog(owner) != DialogResult.OK) {
                 return;
             }
-            _settings.TextShortcuts = form.Result;
-            _settings.Save();
-            _textExpander.Update(_settings.TextShortcuts, _settings.TextShortcutsEnabled);
-            Log.Write("settings: textShortcuts=" + form.Result.Count);
-            ShowBalloon(Loc.F("Text shortcuts saved ({0}).", form.Result.Count), OverlayKind.Success);
-            NotifyUi();
+            int index = existing == null ? -1 : _settings.TextShortcuts.IndexOf(existing);
+            if (index >= 0) {
+                _settings.TextShortcuts[index] = form.Result;
+            } else {
+                // The newest goes first, where it is seen right after saving.
+                _settings.TextShortcuts.Insert(0, form.Result);
+            }
+            SaveTextShortcuts();
+            ShowBalloon(Loc.F("Saved. Type {0} then Space.", form.Result.Trigger), OverlayKind.Success);
         } catch (Exception ex) {
             Log.Write("text shortcuts ui: " + ex);
             MessageBox.Show("Could not open Text shortcuts: " + ex.Message, "EchoType",
@@ -670,6 +684,25 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         } finally {
             _textShortcutsUiOpen = false;
         }
+    }
+
+    private void DeleteTextShortcut(TextShortcut shortcut) {
+        IWin32Window? owner = _window is { Visible: true, IsDisposed: false } ? _window : null;
+        var options = Loc.Rtl ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : 0;
+        if (MessageBox.Show(owner, Loc.F("Delete “{0}”?", shortcut.Trigger), Loc.T("Text shortcuts"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2, options) != DialogResult.Yes) {
+            return;
+        }
+        if (_settings.TextShortcuts.Remove(shortcut)) {
+            SaveTextShortcuts();
+        }
+    }
+
+    private void SaveTextShortcuts() {
+        _settings.Save();
+        _textExpander.Update(_settings.TextShortcuts, _settings.TextShortcutsEnabled);
+        Log.Write("settings: textShortcuts=" + _settings.TextShortcuts.Count);
+        NotifyUi();
     }
 
     private void OnTextShortcutsChanged(object? sender, EventArgs e) {
@@ -4005,7 +4038,8 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     void IAppWindowHost.EditTranslationKey(TranslationProvider provider) => EditTranslationKey(provider);
 
     void IAppWindowHost.EditWordReplacements() => EditWordReplacements();
-    void IAppWindowHost.EditTextShortcuts() => EditTextShortcuts();
+    void IAppWindowHost.EditTextShortcut(TextShortcut? shortcut) => EditTextShortcut(shortcut);
+    void IAppWindowHost.DeleteTextShortcut(TextShortcut shortcut) => DeleteTextShortcut(shortcut);
     void IAppWindowHost.SetTextShortcutsEnabled(bool value) => SetTextShortcutsEnabled(value);
     void IAppWindowHost.EditWorkspaceModes() => EditWorkspaceModes();
     void IAppWindowHost.EditAppProfiles() => EditAppProfiles();

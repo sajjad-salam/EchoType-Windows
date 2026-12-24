@@ -461,7 +461,7 @@ internal sealed class GlassField : GlassPanel {
 /// <summary>Theme picker: a small window in each theme's real colours. Click one to switch.</summary>
 internal sealed class ThemeGallery : LiquidControl {
 
-    private const int Columns = 4;
+    private const int Columns = 3;
     private const int TileHeightDip = 108;
     private const int GapDip = 12;
 
