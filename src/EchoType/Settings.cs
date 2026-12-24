@@ -283,6 +283,13 @@ internal sealed class Settings {
     [JsonPropertyName("translateSelectionTargetLanguage")]
     public string TranslateSelectionTargetLanguage { get; set; } = "";
 
+    /// <summary>
+    /// Text zoom of the Translate selection popup (1 = 100%), updated when the user changes it
+    /// there with Ctrl+Scroll so the next translation opens at the same size.
+    /// </summary>
+    [JsonPropertyName("translatePopupZoom")]
+    public float TranslatePopupZoom { get; set; } = 1f;
+
     [JsonPropertyName("groqApiKey")]
     public string GroqApiKey { get; set; } = "";
 

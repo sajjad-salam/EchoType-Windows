@@ -39,6 +39,9 @@ internal sealed partial class AskReplyForm : Form {
 
     private readonly AskReplyContent _content;
     private readonly Action? _openModelWindow;
+    /// <summary>Text zoom the popup opened with (1 = 100%); Ctrl+Scroll changes the live one.</summary>
+    private readonly float _initialZoom;
+    private readonly Action<float>? _saveZoom;
     private readonly string _text;
     /// <summary>The formatted reply for a Markdown popup, re-applied once the form is laid out.</summary>
     private readonly string? _rtf;
@@ -68,13 +71,18 @@ internal sealed partial class AskReplyForm : Form {
     /// <summary>
     /// Shows <paramref name="content"/>, closing any previous popup. Without
     /// <paramref name="openModelWindow"/> there is no "Open in …" button.
+    /// <paramref name="loadZoom"/> gives the text zoom to open with and
+    /// <paramref name="saveZoom"/> receives it on close when the user changed it.
     /// </summary>
-    public static void ShowReply(AskReplyContent content, Action? openModelWindow) {
+    public static void ShowReply(
+        AskReplyContent content, Action? openModelWindow,
+        Func<float>? loadZoom = null, Action<float>? saveZoom = null) {
         try {
             if (_current is { IsDisposed: false } old) {
                 old.Close();
             }
-            var form = new AskReplyForm(content, openModelWindow);
+            // Read after closing the old popup, which may just have saved a new zoom.
+            var form = new AskReplyForm(content, openModelWindow, loadZoom?.Invoke() ?? 1f, saveZoom);
             _current = form;
             form.PlaceNearBottom();
             form.Show();
@@ -94,8 +102,10 @@ internal sealed partial class AskReplyForm : Form {
         _current = null;
     }
 
-    private AskReplyForm(AskReplyContent content, Action? openModelWindow) {
+    private AskReplyForm(AskReplyContent content, Action? openModelWindow, float zoom, Action<float>? saveZoom) {
         _content = content;
+        _initialZoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+        _saveZoom = saveZoom;
         _openModelWindow = openModelWindow;
         _text = content.Markdown ? MarkdownRtf.ToPlainText(CleanText(content.Text))
             : content.KeepLayout ? content.Text : CleanText(content.Text);
@@ -115,8 +125,10 @@ internal sealed partial class AskReplyForm : Form {
         MinimumSize = new Size(MinWidthDip, MinHeightDip);
 
         _bodyFont = HudTheme.ContentFont(11f, _text);
+        // The box zooms _bodyFont itself; this one only sizes the popup for the zoomed text.
+        using var measureFont = HudTheme.ContentFont(11f * _initialZoom, _text);
         var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
-        int width = content.KeepLayout ? LayoutWidth(_text, _bodyFont, screen)
+        int width = content.KeepLayout ? LayoutWidth(_text, measureFont, screen)
             : content.Markdown ? Math.Min(MarkdownWidthDip, screen.Width - 80) : WidthDip;
         Width = width;
 
@@ -188,7 +200,7 @@ internal sealed partial class AskReplyForm : Form {
                 ShortcutsEnabled = true,
             };
             _body.LinkClicked += (_, e) => OpenUrl(e.LinkText ?? "");
-            int textHeight = TextRenderer.MeasureText(_text, _bodyFont, new Size(inner - 24, 10_000),
+            int textHeight = TextRenderer.MeasureText(_text, measureFont, new Size(inner - 24, 10_000),
                 TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.ExpandTabs).Height + 12;
             if (content.Markdown) {
                 _rtf = MarkdownRtf.ToRtf(CleanText(content.Text), _bodyFont.Name, _bodyFont.SizeInPoints);
@@ -334,6 +346,9 @@ internal sealed partial class AskReplyForm : Form {
     private const int ResizeBorder = 6;
     private const int MinWidthDip = 360;
     private const int MinHeightDip = 220;
+    // The range Ctrl+Scroll itself allows in a rich text box.
+    private const float MinZoom = 0.1f;
+    private const float MaxZoom = 5f;
 
     /// <summary>Last user-chosen size per popup kind (Ask vs translation), kept while EchoType runs.</summary>
     private static readonly Dictionary<string, Size> RememberedSizes = [];
@@ -465,6 +480,21 @@ internal sealed partial class AskReplyForm : Form {
         // Layout (DPI scaling) may have reset the font of the whole box; put the formatting back.
         if (_body != null && _rtf != null) {
             _body.Rtf = _rtf;
+        }
+        // Last, because changing the font or the text can reset the zoom.
+        if (_body != null && _initialZoom != 1f) {
+            _body.ZoomFactor = _initialZoom;
+        }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e) {
+        base.OnFormClosing(e);
+        // The box handles Ctrl+Scroll natively, so read where it ended up while it still exists.
+        if (!e.Cancel && _saveZoom != null && _body is { IsHandleCreated: true }) {
+            float zoom = _body.ZoomFactor;
+            if (Math.Abs(zoom - _initialZoom) > 0.005f) {
+                _saveZoom(zoom);
+            }
         }
     }
 

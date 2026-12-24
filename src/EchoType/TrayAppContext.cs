@@ -1888,7 +1888,12 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
                     Loc.T("Use Copy text to copy the translation."),
                     Title: title,
                     KeepLayout: true),
-                openModelWindow: null);
+                openModelWindow: null,
+                loadZoom: () => _settings.TranslatePopupZoom,
+                saveZoom: zoom => {
+                    _settings.TranslatePopupZoom = zoom;
+                    _settings.Save();
+                });
         } catch (Exception ex) {
             if (cts.IsCancellationRequested) {
                 return;
