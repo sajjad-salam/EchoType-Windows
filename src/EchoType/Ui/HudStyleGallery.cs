@@ -165,7 +165,7 @@ internal sealed class HudStyleGallery : Control {
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics;
         HudTheme.Prepare(g);
-        g.Clear(BackColor);
+        Glass.PaintBehind(g, this);
         float dpi = HudTheme.DipF(this, 1f);
         for (int i = 0; i < HudLooks.All.Length; i++) {
             DrawTile(g, i, TileRect(i), dpi);
@@ -180,16 +180,18 @@ internal sealed class HudStyleGallery : Control {
 
         // A small "desktop" behind the pill, dark or light like the tone.
         using (var path = HudTheme.Rounded(new RectangleF(tile.X + 0.5f, tile.Y + 0.5f, tile.Width - 1, tile.Height - 1), radius)) {
-            Color top = _light ? Color.FromArgb(236, 240, 246) : Color.FromArgb(40, 44, 56);
-            Color bottom = _light ? Color.FromArgb(214, 221, 232) : Color.FromArgb(18, 20, 26);
+            // Liquid glass needs something colourful behind it to show what it does.
+            bool vivid = style == HudStyle.Liquid;
+            Color top = vivid ? HudTheme.Lerp(HudTheme.Accent, Color.White, _light ? 0.62f : 0.1f) : _light ? Color.FromArgb(236, 240, 246) : Color.FromArgb(40, 44, 56);
+            Color bottom = vivid ? HudTheme.Lerp(HudTheme.Accent2, _light ? Color.White : Color.Black, _light ? 0.5f : 0.45f) : _light ? Color.FromArgb(214, 221, 232) : Color.FromArgb(18, 20, 26);
             using (var fill = new LinearGradientBrush(new RectangleF(tile.X, tile.Y - 1, tile.Width, tile.Height + 2), top, bottom, 60f)) {
                 g.FillPath(fill, path);
             }
-            Color ring = selected ? HudTheme.Info : hover ? HudTheme.HairlineStrong : HudTheme.Hairline;
+            Color ring = selected ? HudTheme.Accent : hover ? HudTheme.HairlineStrong : HudTheme.Hairline;
             using var pen = new Pen(ring, selected ? 2f * dpi : 1f);
             g.DrawPath(pen, path);
             if (selected && Focused) {
-                using var focus = new Pen(Color.FromArgb(70, HudTheme.Info), 4f * dpi);
+                using var focus = new Pen(Color.FromArgb(70, HudTheme.Accent), 4f * dpi);
                 g.DrawPath(focus, path);
             }
         }
@@ -214,17 +216,17 @@ internal sealed class HudStyleGallery : Control {
 
         // Name and a check on the chosen one.
         var nameRect = new Rectangle(tile.X + (int)(14 * dpi), tile.Bottom - (int)(28 * dpi), tile.Width - (int)(28 * dpi), (int)(20 * dpi));
-        Color nameColor = _light ? HudTheme.Ink : Color.FromArgb(236, 240, 244);
+        Color nameColor = _light ? Color.FromArgb(17, 17, 17) : Color.FromArgb(236, 240, 244);
         TextRenderer.DrawText(g, HudLooks.Name(style), _nameFont, nameRect, nameColor,
             Loc.Flags(TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis));
         if (selected) {
             float d = 18 * dpi;
             var badge = new RectangleF(0, nameRect.Top + (nameRect.Height - d) / 2f, d, d);
             badge.X = Loc.Rtl ? tile.X + 12 * dpi : tile.Right - 12 * dpi - d;
-            using (var b = new SolidBrush(HudTheme.Info)) {
+            using (var b = new SolidBrush(HudTheme.Accent)) {
                 g.FillEllipse(b, badge);
             }
-            using var tick = new Pen(Color.White, 1.8f * dpi) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            using var tick = new Pen(HudTheme.OnAccent, 1.8f * dpi) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             g.DrawLines(tick, [
                 new PointF(badge.X + d * 0.28f, badge.Y + d * 0.52f),
                 new PointF(badge.X + d * 0.44f, badge.Y + d * 0.68f),

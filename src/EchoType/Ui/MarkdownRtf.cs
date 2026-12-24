@@ -154,7 +154,7 @@ internal static partial class MarkdownRtf {
         return sb.ToString().Trim();
     }
 
-    private static Color LinkColor => Color.FromArgb(0x1F, 0x5F, 0xD6);
+    private static Color LinkColor => HudTheme.Info;
 
     private static string FirstText(List<Block> blocks, int from) {
         for (int i = from; i < blocks.Count; i++) {

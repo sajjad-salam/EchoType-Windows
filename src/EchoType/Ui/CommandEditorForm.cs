@@ -45,7 +45,7 @@ internal sealed class CommandEditorForm : Form {
             Text = HotkeyLabel(_chord),
         };
         _hotkeyBox.GotFocus += (_, _) => {
-            _hotkeyBox.BackColor = Color.FromArgb(232, 242, 255);
+            _hotkeyBox.BackColor = HudTheme.InfoWash;
             _hotkey.CaptureMaxKeys = HotkeyChord.MaxKeys;
             _hotkey.CaptureKeys = true;
             if (_chord.IsEmpty) {
@@ -55,7 +55,7 @@ internal sealed class CommandEditorForm : Form {
         _hotkeyBox.LostFocus += (_, _) => {
             _hotkey.CaptureKeys = false;
             _hotkey.CaptureMaxKeys = 1;
-            _hotkeyBox.BackColor = SystemColors.Window;
+            _hotkeyBox.BackColor = HudTheme.Surface;
             _hotkeyBox.Text = HotkeyLabel(_chord);
         };
 

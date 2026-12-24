@@ -106,6 +106,7 @@ internal interface IAppWindowHost {
     // Advanced options and settings transfer
     void SetTranslationProvider(TranslationProvider provider);
     void SetProgressPillHideMs(int ms);
+    void SetAppTheme(string id);
     void SetHudStyle(HudStyle style);
     void SetHudTone(HudTone tone);
     void PreviewHud();
@@ -116,12 +117,11 @@ internal interface IAppWindowHost {
 }
 
 /// <summary>
-/// Main EchoType window — light paper in the style of Typeless (warm off-white pages,
-/// white cards, ink text, black pill buttons), with every setting that used to live
-/// only in the tray. A sidebar switches between short pages so each group
-/// of settings fits without scrolling.
+/// Main EchoType window: glass panels over the theme's wallpaper, with every setting that
+/// used to live only in the tray. A floating sidebar switches between short pages so each
+/// group of settings is easy to reach.
 /// </summary>
-internal sealed class AppWindow : Form {
+internal sealed class AppWindow : Form, IGlassHost {
 
     private const int SidebarWidthDip = 224;
     private const int HeaderHeightDip = 100;
@@ -137,6 +137,7 @@ internal sealed class AppWindow : Form {
     private const string GlyphSettings = "";
     private const string GlyphHistory = "\uE81C";
     private const string GlyphAdvanced = "\uE90F";
+    private const string GlyphAppearance = "\uE790";
 
     /// <summary>Health card rows in display order; rows the host doesn't report are hidden.</summary>
     private static readonly (string Id, string Title)[] HealthIds = [
@@ -149,9 +150,9 @@ internal sealed class AppWindow : Form {
 
     private readonly IAppWindowHost _host;
     private readonly Icon _appIcon = new(typeof(Program), "AppIcon.ico");
-    private readonly Panel _sidebar;
-    private readonly Panel _header;
-    private readonly Panel _scrollHost;
+    private readonly GlassPanel _sidebar;
+    private readonly GlassPanel _header;
+    private readonly GlassScroller _scrollHost;
     private readonly List<Page> _pages = [];
     private readonly Dictionary<Control, int> _rowHeights = [];
     private readonly HudCard _statusCard;
@@ -200,7 +201,7 @@ internal sealed class AppWindow : Form {
     private readonly HashSet<Control> _collapsed = [];
     private readonly System.Windows.Forms.Timer _healthTick;
     private readonly HudToggleRow _historyToggle;
-    private readonly NumericUpDown _historyLimit;
+    private readonly GlassStepper _historyLimit;
     private readonly HudHotkeyRow _pasteLastKey;
     private readonly HudHotkeyRow _paletteKey;
     private readonly HudToggleRow _voicePrefixToggle;
@@ -211,10 +212,12 @@ internal sealed class AppWindow : Form {
     private readonly HudToggleRow _updatesToggle;
     private readonly HudToggleRow _remoteSelectorsToggle;
     private readonly HudToggleRow _failoverToggle;
-    private readonly NumericUpDown _pillMs;
+    private readonly GlassStepper _pillMs;
     private readonly HudSegmented _hudToneSeg;
     private readonly HudStyleGallery _hudGallery;
+    private readonly ThemeGallery _themeGallery;
     private readonly TextBox _search;
+    private readonly GlassField _searchField;
     private readonly ListBox _searchResults;
     private readonly List<SearchEntry> _searchIndex = [];
     private readonly Dictionary<HudCard, int> _cardPage = [];
@@ -225,24 +228,28 @@ internal sealed class AppWindow : Form {
     private readonly string _version;
     private readonly float[] _spectrum = new float[24];
     private readonly System.Windows.Forms.Timer _tick;
-    private readonly System.Windows.Forms.Timer _intro;
     private readonly float[] _bars = new float[24];
 
     private HudHotkeyRow? _capturing;
     private int _page;
     private float _time;
     private float _smoothed;
-    private float _introProgress;
+    private long _tickedAt;
+    /// <summary>Top of the capsule behind the current page's link; glides between links.</summary>
+    private readonly Spring _navSlide = new(-1, 0.42f, 0.74f, rest: 0.1f);
+    /// <summary>0–1 as a new page's title arrives.</summary>
+    private readonly Spring _titleIn = new(1, 0.40f, 0.85f);
     private bool _syncing;
     private bool _layingOut;
     private bool _trayHintShown;
+    private bool _shownOnce;
     private int _dragX;
     private int _dragY;
     private bool _dragging;
 
     private sealed class Page {
         public required HudNavItem Nav { get; init; }
-        public required Panel Body { get; init; }
+        public required GlassPanel Body { get; init; }
         public required string Title { get; init; }
         public required string Subtitle { get; init; }
         public List<Control> Blocks { get; } = [];
@@ -262,24 +269,25 @@ internal sealed class AppWindow : Form {
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         ShowInTaskbar = true;
-        MinimumSize = new Size(760, 580); // eight sidebar pages
-        Size = new Size(920, 680);
+        MinimumSize = new Size(780, 620); // nine sidebar pages
+        Size = new Size(980, 740);
         BackColor = HudTheme.Paper;
         ForeColor = HudTheme.Ink;
         DoubleBuffered = true;
         KeyPreview = true;
         Font = HudTheme.BodyText;
 
-        _sidebar = new Panel {
+        _sidebar = new GlassPanel {
             Dock = Loc.Rtl ? DockStyle.Right : DockStyle.Left,
             Width = SidebarWidthDip,
             BackColor = HudTheme.PaperSide,
             TabIndex = 0,
         };
+        _sidebar.Decorate += PaintSidebarGlass;
         _sidebar.Paint += OnSidebarPaint;
         HookDrag(_sidebar);
 
-        _header = new Panel {
+        _header = new GlassPanel {
             Dock = DockStyle.Top,
             Height = HeaderHeightDip,
             BackColor = HudTheme.Paper,
@@ -288,9 +296,8 @@ internal sealed class AppWindow : Form {
         _header.Paint += OnHeaderPaint;
         HookDrag(_header);
 
-        _scrollHost = new Panel {
+        _scrollHost = new GlassScroller {
             Dock = DockStyle.Fill,
-            AutoScroll = true,
             BackColor = HudTheme.Paper,
             TabIndex = 1,
         };
@@ -303,7 +310,6 @@ internal sealed class AppWindow : Form {
         _statusCard.Inked = true;
         _statusCard.Paint += OnStatusCardPaint;
         _loginButton = MakeButton(Loc.T("Open window"), HudButton.Kind.Inverse);
-        _loginButton.BackColor = HudTheme.Ink;
         _loginButton.Click += (_, _) => _host.ToggleLoginWindow();
         _statusCard.Controls.Add(_loginButton);
 
@@ -435,7 +441,7 @@ internal sealed class AppWindow : Form {
         _windowKey = AddHotkey(otherKeys, Loc.T("Open model window"), AppShortcut.ModelWindow);
         AddSection(shortcuts, Loc.T("All shortcuts"));
         var allCard = AddCard(shortcuts);
-        _allShortcuts = new HudCommandList { BackColor = HudTheme.Surface, MaxRows = 40, EmptyText = "No shortcuts set." };
+        _allShortcuts = new HudCommandList { MaxRows = 40, EmptyText = "No shortcuts set." };
         allCard.Controls.Add(_allShortcuts);
 
         // ── History ───────────────────────────────────────────
@@ -450,7 +456,7 @@ internal sealed class AppWindow : Form {
             Loc.T("Stored only on this PC (%APPDATA%\\EchoType\\history.json)."),
             toggle => _host.SetHistoryEnabled(toggle.Checked));
         _historyLimit = MakeNumber(10, 5000, 10, value => _host.SetHistoryLimit(value));
-        AddRow(historyCard, Loc.T("Entries to keep"), Loc.T("The oldest are removed first."), _historyLimit, 120, heightDip: 0);
+        AddRow(historyCard, Loc.T("Entries to keep"), Loc.T("The oldest are removed first."), _historyLimit, 150);
 
         // ── Commands ──────────────────────────────────────────
         var commands = AddPage(GlyphCommand, Loc.T("Commands"), Loc.T("Custom commands, workspace modes and word replacements."));
@@ -459,7 +465,7 @@ internal sealed class AppWindow : Form {
         var editCommands = MakeButton(Loc.T("Add or edit…"), HudButton.Kind.Ghost);
         editCommands.Click += (_, _) => _host.OpenCommands();
         AddRow(commandsCard, Loc.T("Custom commands"), Loc.T("Your own prompts, run on what you dictate."), editCommands, 200);
-        _commands = new HudCommandList { BackColor = HudTheme.Surface };
+        _commands = new HudCommandList();
         commandsCard.Controls.Add(_commands);
 
         AddSection(commands, Loc.T("Voice & text"));
@@ -483,29 +489,40 @@ internal sealed class AppWindow : Form {
         _textShortcutsRow = AddRow(textCard, Loc.T("Text shortcuts"),
             Loc.F("{0} shortcuts", _host.Settings.TextShortcuts.Count), textButton, 200);
 
-        // ── Settings ──────────────────────────────────────────
-        var settings = AddPage(GlyphSettings, Loc.T("Settings"), Loc.T("General options, language and app controls."));
-        AddSection(settings, Loc.T("Listening pill"));
-        var pillCard = AddCard(settings);
-        _hudToneSeg = new HudSegmented { Items = [Loc.T("Dark"), Loc.T("Light"), Loc.T("Match Windows")] };
+        // ── Appearance ────────────────────────────────────────
+        var looks = AddPage(GlyphAppearance, Loc.T("Appearance"), Loc.T("Themes, and the pill you see while you speak."));
+        AddSection(looks, Loc.T("Theme"));
+        var themeCard = AddCard(looks);
+        _themeGallery = new ThemeGallery();
+        _themeGallery.ThemeChosen += id => _host.SetAppTheme(id);
+        AddRowControl(themeCard, _themeGallery, ThemeGallery.HeightDip);
+        IndexRow(themeCard, _themeGallery, Loc.T("Theme"),
+            Loc.T("Match Windows") + " " + string.Join(' ', AppThemes.All.Select(t => Loc.T(t.Name))) + " " + Loc.T("Dark") + " " + Loc.T("Light"));
+
+        AddSection(looks, Loc.T("Listening pill"));
+        var pillCard = AddCard(looks);
+        _hudToneSeg = new HudSegmented { Items = [Loc.T("Dark"), Loc.T("Light"), Loc.T("Windows"), Loc.T("App theme")] };
         _hudToneSeg.SelectedIndexChanged += (_, _) => {
             if (!_syncing) {
                 _host.SetHudTone(_hudToneSeg.SelectedIndex switch {
                     1 => HudTone.Light,
                     2 => HudTone.System,
+                    3 => HudTone.Theme,
                     _ => HudTone.Dark,
                 });
             }
         };
-        AddRow(pillCard, Loc.T("Theme"), Loc.T("The pill that slides up from the bottom while you speak."), _hudToneSeg, 330);
+        AddRow(pillCard, Loc.T("Pill colours"), Loc.T("The pill that slides up from the bottom while you speak."), _hudToneSeg, 340);
         _hudGallery = new HudStyleGallery();
         _hudGallery.StyleChosen += style => _host.SetHudStyle(style);
         AddRowControl(pillCard, _hudGallery, HudStyleGallery.HeightDip);
-        IndexRow(pillCard, _hudGallery, Loc.T("Listening pill design"), Loc.T("Classic, Aurora, Glass, Neon, Minimal, Dots"));
+        IndexRow(pillCard, _hudGallery, Loc.T("Listening pill design"), Loc.T("Liquid Glass, Classic, Aurora, Glass, Neon, Minimal, Dots"));
         var previewButton = MakeButton(Loc.T("Show preview"), HudButton.Kind.Ghost);
         previewButton.Click += (_, _) => _host.PreviewHud();
         AddRow(pillCard, Loc.T("Preview"), Loc.T("Slides the pill up for a few seconds."), previewButton, 200);
 
+        // ── Settings ──────────────────────────────────────────
+        var settings = AddPage(GlyphSettings, Loc.T("Settings"), Loc.T("General options, language and app controls."));
         AddSection(settings, Loc.T("Paste"));
         var paste = AddCard(settings);
         _enterToggle = AddToggle(paste, Loc.T("Press Enter after paste"), null,
@@ -579,7 +596,7 @@ internal sealed class AppWindow : Form {
         var advancedCard = AddCard(advanced);
         _pillMs = MakeNumber(0, 600_000, 100, value => _host.SetProgressPillHideMs(value));
         AddRow(advancedCard, Loc.T("Progress pill time (ms)"),
-            Loc.T("How long the Translate selection pill stays up. 0 keeps it until the work ends."), _pillMs, 120, heightDip: 0);
+            Loc.T("How long the Translate selection pill stays up. 0 keeps it until the work ends."), _pillMs, 170);
         var sounds = MakeButton(Loc.T("Open folder"), HudButton.Kind.Ghost);
         sounds.Click += (_, _) => _host.OpenSoundsFolder();
         AddRow(advancedCard, Loc.T("Custom sounds"), Loc.T("Put start.wav and done.wav here, then restart EchoType."), sounds, 160);
@@ -589,7 +606,6 @@ internal sealed class AppWindow : Form {
 
         // Search box in the header: finds any setting by its words and jumps to it.
         _search = new TextBox {
-            BorderStyle = BorderStyle.FixedSingle,
             BackColor = HudTheme.Surface,
             ForeColor = HudTheme.Ink,
             Font = HudTheme.BodyText,
@@ -603,7 +619,8 @@ internal sealed class AppWindow : Form {
                 results.Visible = false;
             }
         });
-        _header.Controls.Add(_search);
+        _searchField = new GlassField(_search);
+        _header.Controls.Add(_searchField);
         _header.Resize += (_, _) => PlaceSearch();
         _searchResults = new ListBox {
             Visible = false,
@@ -638,10 +655,8 @@ internal sealed class AppWindow : Form {
         Controls.Add(_header);
         Controls.Add(_sidebar);
 
-        _tick = new System.Windows.Forms.Timer { Interval = 16 };
+        _tick = new System.Windows.Forms.Timer { Interval = Animator.FrameMs };
         _tick.Tick += (_, _) => OnTick();
-        _intro = new System.Windows.Forms.Timer { Interval = 16 };
-        _intro.Tick += (_, _) => StepIntro();
         // Model pages sign in, load and break on their own; refresh the Health card while it shows.
         _healthTick = new System.Windows.Forms.Timer { Interval = 2000 };
         _healthTick.Tick += (_, _) => {
@@ -650,14 +665,15 @@ internal sealed class AppWindow : Form {
             }
         };
 
+        // A theme change starts by syncing with the old colours; catch up at the end.
+        AppThemes.Changed += OnHostChanged;
+        Animator.Entrance(this);
         host.UiChanged += OnHostChanged;
         Load += (_, _) => {
             HudTheme.ApplyChrome(this, paper: true);
             ApplyChromeMetrics();
             ShowPage(_lastPage);
             SyncFromHost();
-            Opacity = 0;
-            _intro.Start();
             _tick.Start();
             _healthTick.Start();
             PlaceSearch();
@@ -700,6 +716,14 @@ internal sealed class AppWindow : Form {
         base.OnFormClosing(e);
     }
 
+    protected override void OnMouseWheel(MouseEventArgs e) {
+        base.OnMouseWheel(e);
+        // The wheel over the sidebar or header scrolls the page as well.
+        if (e is not HandledMouseEventArgs { Handled: true }) {
+            _scrollHost.ScrollBy(-e.Delta / 120f * HudTheme.Dip(this, 96));
+        }
+    }
+
     protected override void OnKeyDown(KeyEventArgs e) {
         if (e.KeyCode == Keys.Escape && _capturing != null) {
             StopCapture();
@@ -719,11 +743,11 @@ internal sealed class AppWindow : Form {
     protected override void Dispose(bool disposing) {
         if (disposing) {
             _host.UiChanged -= OnHostChanged;
+            AppThemes.Changed -= OnHostChanged;
             _host.Hotkey.KeyCaptured -= OnKeyCaptured;
             _host.Hotkey.ChordCaptured -= OnChordCaptured;
             _host.Hotkey.ChordReleased -= OnChordReleased;
             _tick.Dispose();
-            _intro.Dispose();
             _healthTick.Dispose();
         }
         base.Dispose(disposing);
@@ -742,9 +766,6 @@ internal sealed class AppWindow : Form {
         Show();
         Activate();
         NativeMethods.SetForegroundWindow(Handle);
-        if (Opacity < 1 && !_intro.Enabled) {
-            Opacity = 1;
-        }
     }
 
     private void OnHostChanged() {
@@ -788,7 +809,8 @@ internal sealed class AppWindow : Form {
             _remoteSelectorsToggle.SetSilent(s.RemoteSelectors);
             _failoverToggle.SetSilent(s.AutoFailover);
             HudTone hudTone = HudLooks.ParseTone(s.HudToneName);
-            _hudToneSeg.SetSilent(hudTone switch { HudTone.Light => 1, HudTone.System => 2, _ => 0 });
+            _hudToneSeg.SetSilent(hudTone switch { HudTone.Light => 1, HudTone.System => 2, HudTone.Theme => 3, _ => 0 });
+            _themeGallery.Selected = AppThemes.ParseId(s.AppThemeName);
             _hudGallery.Light = HudLooks.IsLight(hudTone);
             _hudGallery.Selected = HudLooks.ParseStyle(s.HudStyleName);
             _updateRow.Description = _host.UpdateStatus;
@@ -858,30 +880,23 @@ internal sealed class AppWindow : Form {
         if (IsDisposed || !Visible) {
             return;
         }
-        _time += 0.016f;
+        long now = Environment.TickCount64;
+        float dt = Math.Clamp((now - _tickedAt) / 1000f, 0.005f, 0.06f);
+        _tickedAt = now;
+        _time += dt;
         if (_host.Phase == AppPhase.Listening) {
             if (_host.CopyMicSpectrum(_spectrum)) {
-                HudTheme.StepSpectrum(_bars, ref _smoothed, _spectrum, _host.MicLevel);
+                HudTheme.StepSpectrum(_bars, ref _smoothed, _spectrum, _host.MicLevel, dt);
             } else {
-                HudTheme.StepWave(_bars, ref _smoothed, _host.MicLevel, _time);
+                HudTheme.StepWave(_bars, ref _smoothed, _host.MicLevel, _time, dt);
             }
             _statusCard.Invalidate();
             _sidebar.Invalidate(new Rectangle(0, 0, _sidebar.Width, HudTheme.Dip(this, NavTopDip)));
         } else if (_smoothed > 0.01f) {
-            _smoothed *= 0.86f;
+            _smoothed *= MathF.Pow(0.86f, dt / 0.031f);
             Array.Clear(_bars);
             _statusCard.Invalidate();
             _sidebar.Invalidate(new Rectangle(0, 0, _sidebar.Width, HudTheme.Dip(this, NavTopDip)));
-        }
-    }
-
-    private void StepIntro() {
-        _introProgress = Math.Clamp(_introProgress + 16f / HudTheme.InDurationMs, 0, 1);
-        float eased = HudTheme.EaseOutCubic(_introProgress);
-        Opacity = eased;
-        if (_introProgress >= 1) {
-            Opacity = 1;
-            _intro.Stop();
         }
     }
 
@@ -889,16 +904,12 @@ internal sealed class AppWindow : Form {
 
     private void OnSidebarPaint(object? sender, PaintEventArgs e) {
         HudTheme.Prepare(e.Graphics);
-        e.Graphics.Clear(HudTheme.PaperSide);
         int w = _sidebar.Width;
 
-        // Brand: a black rounded tile with a white voice wave that moves while you speak.
+        // Brand: a rounded accent tile with a white voice wave that moves while you speak.
         int markSize = HudTheme.Dip(this, 34);
         var mark = Loc.Mirror(new Rectangle(HudTheme.Dip(this, 22), HudTheme.Dip(this, 26), markSize, markSize), w);
-        using (var path = HudTheme.Rounded(mark, HudTheme.Dip(this, 10)))
-        using (var tile = new SolidBrush(HudTheme.Ink)) {
-            e.Graphics.FillPath(tile, path);
-        }
+        Glass.DrawAccent(e.Graphics, new RectangleF(mark.X + 0.5f, mark.Y + 0.5f, mark.Width - 1, mark.Height - 1), HudTheme.Dip(this, 11));
         float[] rest = [0.38f, 0.7f, 1f, 0.62f, 0.34f];
         float barW = HudTheme.DipF(this, 2.6f);
         float barGap = HudTheme.DipF(this, 2.4f);
@@ -907,7 +918,7 @@ internal sealed class AppWindow : Form {
         float midY = mark.Top + mark.Height / 2f;
         float maxBar = mark.Height * 0.56f;
         bool listening = _host.Phase == AppPhase.Listening;
-        using (var white = new SolidBrush(HudTheme.OnInk)) {
+        using (var white = new SolidBrush(HudTheme.OnAccent)) {
             for (int i = 0; i < rest.Length; i++) {
                 float live = listening ? _bars[Math.Min(_bars.Length - 1, 6 + i * 3)] : 0f;
                 float h = Math.Max(barW, maxBar * Math.Clamp(rest[i] * (0.55f + 0.45f * _smoothed) + live * 0.5f, 0.2f, 1f));
@@ -942,17 +953,38 @@ internal sealed class AppWindow : Form {
             HudTheme.InkSoft, Loc.Flags(flags));
 
         TextRenderer.DrawText(e.Graphics, Loc.F("Version {0}", _version), HudTheme.Tiny,
-            Loc.Mirror(new Rectangle(HudTheme.Dip(this, 26), _sidebar.Height - HudTheme.Dip(this, 36), textWidth, HudTheme.Dip(this, 18)), w),
+            Loc.Mirror(new Rectangle(HudTheme.Dip(this, 26), _sidebar.Height - HudTheme.Dip(this, 40), textWidth, HudTheme.Dip(this, 18)), w),
             HudTheme.InkMuted, Loc.Flags(flags));
-
-        // Hairline between the sidebar and the page.
-        using var line = new SolidBrush(HudTheme.Hairline);
-        e.Graphics.FillRectangle(line, Loc.Rtl ? 0 : w - 1, 0, 1, _sidebar.Height);
     }
+
+    /// <summary>The floating sheet and the capsule behind the current page's link.</summary>
+    private void PaintSidebarGlass(Graphics g) {
+        float m = HudTheme.DipF(this, 10);
+        float dip = HudTheme.DipF(this, 1);
+        var sheet = Loc.Mirror(new RectangleF(m, m, _sidebar.Width - m * 1.4f, _sidebar.Height - m * 2), _sidebar.Width);
+        float radius = HudTheme.DipF(this, 24);
+        Glass.Shadow(g, sheet, radius, dip);
+        Glass.Draw(g, sheet, radius, 0.85f);
+        if (_navSlide.Value < 0 || _pages.Count == 0) {
+            return;
+        }
+        // Stretches along its path while it moves, like a drop.
+        float speed = Math.Min(14 * dip, MathF.Abs(_navSlide.Velocity) * 0.012f);
+        var nav = _pages[0].Nav;
+        var capsule = new RectangleF(nav.Left + 0.5f, _navSlide.Value - speed / 2, nav.Width - 1, nav.Height - 1 + speed);
+        capsule.Inflate(-speed * 0.22f, 0);
+        float r = Math.Min(nav.Height, capsule.Height) / 2f;
+        Glass.Shadow(g, capsule, r, dip * 0.6f);
+        Glass.Draw(g, capsule, r, HudTheme.IsDark ? 2f : 1.5f);
+    }
+
+    /// <summary>The form is the bottom of the glass stack: the wallpaper.</summary>
+    public void PaintGlass(Graphics g) => Glass.PaintWallpaper(g, this);
+
+    protected override void OnPaintBackground(PaintEventArgs e) => PaintGlass(e.Graphics);
 
     private void OnHeaderPaint(object? sender, PaintEventArgs e) {
         HudTheme.Prepare(e.Graphics);
-        e.Graphics.Clear(HudTheme.Paper);
         if (_pages.Count == 0) {
             return;
         }
@@ -961,13 +993,16 @@ internal sealed class AppWindow : Form {
         int left = HudTheme.Dip(this, PagePadDip + 4);
         int right = Math.Max(left + 40, w - left - SearchWidth() - HudTheme.Dip(this, 16));
         const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+        // GDI text has no opacity, so the fade is a blend from the page colour.
+        float shown = Math.Clamp(_titleIn.Value, 0, 1);
+        int slide = (int)((1 - _titleIn.Value) * HudTheme.Dip(this, 18));
         TextRenderer.DrawText(e.Graphics, page.Title, HudTheme.Hero,
-            Loc.Mirror(new Rectangle(left, HudTheme.Dip(this, 28), right - left, HudTheme.Dip(this, 38)), w),
-            HudTheme.Ink, Loc.Flags(flags));
+            Loc.Mirror(new Rectangle(left + slide, HudTheme.Dip(this, 28), right - left, HudTheme.Dip(this, 38)), w),
+            HudTheme.Lerp(HudTheme.Paper, HudTheme.Ink, shown), Loc.Flags(flags));
         // The subtitle may run under the caption buttons; they sit higher.
         TextRenderer.DrawText(e.Graphics, page.Subtitle, HudTheme.Small,
-            Loc.Mirror(new Rectangle(left, HudTheme.Dip(this, 68), w - left * 2, HudTheme.Dip(this, 20)), w),
-            HudTheme.InkMuted, Loc.Flags(flags));
+            Loc.Mirror(new Rectangle(left + slide * 2, HudTheme.Dip(this, 68), w - left * 2, HudTheme.Dip(this, 20)), w),
+            HudTheme.Lerp(HudTheme.Paper, HudTheme.InkMuted, shown), Loc.Flags(flags));
     }
 
     private void OnStatusCardPaint(object? sender, PaintEventArgs e) {
@@ -1008,23 +1043,23 @@ internal sealed class AppWindow : Form {
         int eyebrowLeft = left + HudTheme.Dip(this, 18);
         TextRenderer.DrawText(e.Graphics, _host.ModelName, HudTheme.SmallBold,
             Loc.Mirror(new Rectangle(eyebrowLeft, top, Math.Max(0, textWidth - HudTheme.Dip(this, 18)), chipH), cw),
-            HudTheme.OnInkMuted, Loc.Flags(flags | TextFormatFlags.VerticalCenter));
+            HudTheme.OnAccentMuted, Loc.Flags(flags | TextFormatFlags.VerticalCenter));
 
         TextRenderer.DrawText(e.Graphics, phase, HudTheme.Hero,
             Loc.Mirror(new Rectangle(left, top + chipH + gap, textWidth, titleH), cw),
-            HudTheme.OnInk, Loc.Flags(flags));
+            HudTheme.OnAccent, Loc.Flags(flags));
         TextRenderer.DrawText(e.Graphics, body, HudTheme.Small,
             Loc.Mirror(new Rectangle(left, top + chipH + gap + titleH, textWidth, bodyH), cw),
-            HudTheme.OnInkMuted, Loc.Flags(flags));
+            HudTheme.OnAccentMuted, Loc.Flags(flags));
 
         if (listening) {
             int waveH = HudTheme.Dip(this, 40);
             var wave = Loc.Mirror(new Rectangle(trailing - waveWidth, (_statusCard.Height - waveH) / 2, waveWidth, waveH), cw);
-            HudTheme.DrawWave(e.Graphics, wave, _bars, HudTheme.OnInk, HudTheme.DipF(this, 18));
+            HudTheme.DrawWave(e.Graphics, wave, _bars, HudTheme.OnAccent, HudTheme.DipF(this, 18));
         }
     }
 
-    // ── Dragging the borderless window ────────────────────────
+    // ── Dragging the window by its glass ────────────────────────
 
     private void HookDrag(Control surface) {
         surface.MouseDown += OnDragMouseDown;
@@ -1053,26 +1088,45 @@ internal sealed class AppWindow : Form {
     private void ApplyChromeMetrics() {
         _sidebar.Width = HudTheme.Dip(this, SidebarWidthDip);
         _header.Height = HudTheme.Dip(this, HeaderHeightDip);
-        _translateLanguage.ItemHeight = HudTheme.Dip(this, 28);
-        _translateSelectionLanguage.ItemHeight = HudTheme.Dip(this, 28);
+        foreach (var combo in new[] { _translateLanguage, _translateSelectionLanguage, _translationProvider }) {
+            combo.ItemHeight = HudTheme.Dip(this, 30);
+        }
     }
 
     private void ShowPage(int index) {
         index = Math.Clamp(index, 0, _pages.Count - 1);
         StopCapture();
+        int direction = !_shownOnce ? 0 : Math.Sign(index - _page);
+        _shownOnce = true;
         _page = index;
         _lastPage = index;
         for (int i = 0; i < _pages.Count; i++) {
             _pages[i].Nav.Selected = i == index;
         }
         _scrollHost.SuspendLayout();
-        _scrollHost.AutoScrollPosition = Point.Empty;
+        _scrollHost.Swap(_pages[index].Body, direction);
         for (int i = 0; i < _pages.Count; i++) {
             _pages[i].Body.Visible = i == index;
         }
         _scrollHost.ResumeLayout();
         Relayout();
+        if (direction != 0) {
+            _titleIn.Snap(0);
+            _titleIn.Target = 1;
+            _navSlide.Target = _pages[index].Nav.Top;
+            Animator.Start(_sidebar, StepPageChange);
+        }
         _header.Invalidate();
+    }
+
+    private bool StepPageChange(float dt) {
+        bool moving = _navSlide.Step(dt);
+        bool title = _titleIn.Step(dt);
+        // Children repaint too: the capsule passes behind the links.
+        _sidebar.Invalidate(new Rectangle(0, _pages[0].Nav.Top - HudTheme.Dip(this, 12), _sidebar.Width,
+            _pages[^1].Nav.Bottom - _pages[0].Nav.Top + HudTheme.Dip(this, 24)), invalidateChildren: true);
+        _header.Invalidate();
+        return moving || title;
     }
 
     private void Relayout() {
@@ -1081,22 +1135,24 @@ internal sealed class AppWindow : Form {
         }
         _layingOut = true;
         try {
-            int navX = HudTheme.Dip(this, 14);
+            int navX = HudTheme.Dip(this, 18);
             int navY = HudTheme.Dip(this, NavTopDip);
-            int navW = _sidebar.Width - navX * 2;
+            int navW = _sidebar.Width - navX * 2 + HudTheme.Dip(this, 4);
             foreach (var p in _pages) {
-                p.Nav.SetBounds(navX, navY, navW, HudTheme.Dip(this, 40));
+                p.Nav.Bounds = Loc.Mirror(new Rectangle(navX, navY, navW, HudTheme.Dip(this, 40)), _sidebar.Width);
                 navY += HudTheme.Dip(this, 44);
             }
 
             var page = _pages[_page];
-            int width = _scrollHost.Width;
-            if (LayoutPage(page, width) > _scrollHost.Height) {
-                // Make room for the vertical scrollbar up front so a horizontal one never appears.
-                width -= SystemInformation.VerticalScrollBarWidth;
+            if (_navSlide.Value < 0 || _navSlide.Settled) {
+                _navSlide.Snap(page.Nav.Top);
+            } else {
+                _navSlide.Target = page.Nav.Top;
             }
+            int width = _scrollHost.Width;
             int height = LayoutPage(page, width);
-            page.Body.SetBounds(0, _scrollHost.AutoScrollPosition.Y, width, height);
+            page.Body.SetBounds(0, 0, width, Math.Max(height, _scrollHost.Height), BoundsSpecified.X | BoundsSpecified.Size);
+            _scrollHost.SetContentHeight(height);
         } finally {
             _layingOut = false;
         }
@@ -1121,7 +1177,7 @@ internal sealed class AppWindow : Form {
                     LayoutCard(card);
                 }
                 card.Location = new Point(pad, y);
-                y += card.Height + HudTheme.Dip(this, card == _statusCard ? 8 : 4);
+                y += card.Height + HudTheme.Dip(this, card == _statusCard ? 10 : 6);
                 card.Invalidate();
             }
             first = false;
@@ -1168,7 +1224,14 @@ internal sealed class AppWindow : Form {
         int index = _pages.Count;
         nav.Click += (_, _) => ShowPage(index);
         _sidebar.Controls.Add(nav);
-        var body = new Panel { BackColor = HudTheme.Paper, Visible = false };
+        var body = new GlassPanel { BackColor = HudTheme.Paper, Visible = false };
+        body.Decorate += g => {
+            foreach (Control child in body.Controls) {
+                if (child is HudCard card) {
+                    Glass.Shadow(g, card.Bounds, card.Radius, HudTheme.DipF(this, 1));
+                }
+            }
+        };
         _scrollHost.Controls.Add(body);
         var page = new Page { Nav = nav, Body = body, Title = title, Subtitle = subtitle };
         _pages.Add(page);
@@ -1196,21 +1259,26 @@ internal sealed class AppWindow : Form {
     }
 
     private void AddRowControl(HudCard card, Control control, int heightDip) {
-        control.BackColor = HudTheme.Surface;
         _rowHeights[control] = heightDip;
         card.Controls.Add(control);
+        RevealOnFocus(control);
     }
 
     private HudSettingRow AddRow(HudCard card, string title, string? description, Control trailing, int widthDip, int heightDip = 36) {
         var row = new HudSettingRow { Title = title, Description = description };
-        if (trailing is HudButton or HudSegmented) {
-            trailing.BackColor = HudTheme.Surface;
-        }
         row.SetTrailing(trailing, widthDip, heightDip);
+        RevealOnFocus(trailing);
         AddRowControl(card, row, description == null ? 56 : 62);
         IndexRow(card, row, title, description);
         return row;
     }
+
+    /// <summary>Tabbing to a control off screen scrolls it into view.</summary>
+    private void RevealOnFocus(Control control) => control.Enter += (_, _) => {
+        if (MouseButtons == MouseButtons.None) {
+            _scrollHost.Reveal(control);
+        }
+    };
 
     private HudHotkeyRow AddHotkey(HudCard card, string title, AppShortcut shortcut, bool optional = true) {
         var row = new HudHotkeyRow {
@@ -1410,11 +1478,8 @@ internal sealed class AppWindow : Form {
     }
 
     private ComboBox MakeTranslateCombo() {
-        var combo = new ComboBox {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            FlatStyle = FlatStyle.Standard,
+        var combo = new GlassComboBox {
             MaxDropDownItems = 12,
-            DrawMode = DrawMode.OwnerDrawFixed,
             ItemHeight = 28,
             BackColor = HudTheme.Surface,
             ForeColor = HudTheme.Ink,
@@ -1550,13 +1615,13 @@ internal sealed class AppWindow : Form {
     private int SearchWidth() => HudTheme.Dip(this, 240);
 
     private void PlaceSearch() {
-        if (_search == null) {
+        if (_searchField == null) {
             return;
         }
         int w = SearchWidth();
         int pad = HudTheme.Dip(this, PagePadDip);
-        var r = new Rectangle(_header.Width - pad - w, HudTheme.Dip(this, 32), w, _search.Height);
-        _search.Bounds = Loc.Mirror(r, _header.Width);
+        var r = new Rectangle(_header.Width - pad - w, HudTheme.Dip(this, 28), w, HudTheme.Dip(this, 36));
+        _searchField.Bounds = Loc.Mirror(r, _header.Width);
     }
 
     private void UpdateSearch() {
@@ -1583,9 +1648,9 @@ internal sealed class AppWindow : Form {
         _searchResults.EndUpdate();
         int itemH = _searchResults.ItemHeight;
         int w = HudTheme.Dip(this, 360);
-        var origin = PointToClient(_header.PointToScreen(_search.Location));
-        int x = Loc.Rtl ? origin.X : origin.X + _search.Width - w;
-        _searchResults.Bounds = new Rectangle(Math.Max(0, x), origin.Y + _search.Height + 2, w,
+        var origin = PointToClient(_header.PointToScreen(_searchField.Location));
+        int x = Loc.Rtl ? origin.X : origin.X + _searchField.Width - w;
+        _searchResults.Bounds = new Rectangle(Math.Max(0, x), origin.Y + _searchField.Height + 4, w,
             Math.Min(12, Math.Max(1, _searchResults.Items.Count)) * itemH + 4);
         _searchResults.Visible = true;
         _searchResults.BringToFront();
@@ -1622,7 +1687,7 @@ internal sealed class AppWindow : Form {
         var entry = _searchShown[index];
         _searchResults.Visible = false;
         ShowPage(entry.Page);
-        _scrollHost.ScrollControlIntoView(entry.Row);
+        _scrollHost.Reveal(entry.Row);
         if (entry.Row is HudSettingRow row && row.Controls.Count > 0 && row.Controls[0].CanFocus) {
             row.Controls[0].Focus();
         } else if (entry.Row.CanFocus) {
@@ -1632,28 +1697,19 @@ internal sealed class AppWindow : Form {
 
     // ── Number inputs ─────────────────────────────────────
 
-    private NumericUpDown MakeNumber(int min, int max, int step, Action<int> changed) {
-        var box = new NumericUpDown {
-            Minimum = min,
-            Maximum = max,
-            Increment = step,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = HudTheme.Surface,
-            ForeColor = HudTheme.Ink,
-            Font = HudTheme.BodyText,
-            TextAlign = HorizontalAlignment.Right,
-        };
+    private GlassStepper MakeNumber(int min, int max, int step, Action<int> changed) {
+        var box = new GlassStepper { Minimum = min, Maximum = max, Increment = step };
         box.ValueChanged += (_, _) => {
             if (!_syncing) {
-                changed((int)box.Value);
+                changed(box.Value);
             }
         };
         return box;
     }
 
-    private static void SetNumberSilent(NumericUpDown box, int value) {
-        if (!box.Focused) {
-            box.Value = Math.Clamp(value, (int)box.Minimum, (int)box.Maximum);
+    private static void SetNumberSilent(GlassStepper box, int value) {
+        if (!box.ContainsFocus) {
+            box.Value = value;
         }
     }
 

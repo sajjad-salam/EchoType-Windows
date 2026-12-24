@@ -196,8 +196,15 @@ internal sealed class ActionPaletteForm : Form {
         }
         var a = _shown[e.Index];
         bool selected = (e.State & DrawItemState.Selected) != 0;
-        using (var fill = new SolidBrush(selected ? HudTheme.Well : HudTheme.Surface)) {
+        using (var fill = new SolidBrush(HudTheme.Surface)) {
             e.Graphics.FillRectangle(fill, e.Bounds);
+        }
+        HudTheme.Prepare(e.Graphics);
+        if (selected) {
+            int inset = HudTheme.Dip(this, 2);
+            using var path = HudTheme.Rounded(Rectangle.Inflate(e.Bounds, -inset, -inset), HudTheme.Dip(this, 14));
+            using var fill = new SolidBrush(HudTheme.Selection);
+            e.Graphics.FillPath(fill, path);
         }
         int pad = HudTheme.Dip(this, 10);
         var r = Rectangle.Inflate(e.Bounds, -pad, 0);
@@ -208,11 +215,11 @@ internal sealed class ActionPaletteForm : Form {
         if (_filter.TextLength == 0 && e.Index < 9) {
             var badge = Loc.Mirror(new Rectangle(r.Left, r.Top + (r.Height - badgeW) / 2, badgeW, badgeW), e.Bounds.Width + e.Bounds.Left * 2);
             using (var path = HudTheme.Rounded(badge, HudTheme.Dip(this, 6)))
-            using (var b = new SolidBrush(selected ? HudTheme.Ink : HudTheme.Well)) {
+            using (var b = new SolidBrush(selected ? HudTheme.Accent : HudTheme.Well)) {
                 e.Graphics.FillPath(b, path);
             }
             TextRenderer.DrawText(e.Graphics, (e.Index + 1).ToString(), HudTheme.SmallBold, badge,
-                selected ? HudTheme.OnInk : HudTheme.InkSoft,
+                selected ? HudTheme.OnAccent : HudTheme.InkSoft,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
         int textLeft = r.Left + badgeW + pad;

@@ -60,14 +60,17 @@ internal static class Glass {
             wall.Image = Render(size, HudTheme.Palette, HudTheme.Dip(form, 70));
             wall.Palette = HudTheme.Palette;
         }
-        var visible = Rectangle.Intersect(Rectangle.Ceiling(g.VisibleClipBounds), new Rectangle(Point.Empty, size));
-        if (visible.Width <= 0 || visible.Height <= 0) {
-            return;
-        }
         var state = g.Save();
+        // Exact pixels: with the half-pixel offset used for shapes, the copy's top and left
+        // edges would blend with black.
+        g.PixelOffsetMode = PixelOffsetMode.None;
+        g.SmoothingMode = SmoothingMode.None;
         g.CompositingMode = CompositingMode.SourceCopy;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.DrawImage(wall.Image, visible, visible, GraphicsUnit.Pixel);
+        var visible = Rectangle.Intersect(Rectangle.Ceiling(g.VisibleClipBounds), new Rectangle(Point.Empty, size));
+        if (visible.Width > 0 && visible.Height > 0) {
+            g.DrawImage(wall.Image, visible, visible, GraphicsUnit.Pixel);
+        }
         g.Restore(state);
     }
 

@@ -337,6 +337,10 @@ internal sealed partial class AskReplyForm : Form {
         if (RememberedSizes.TryGetValue(SizeKey, out Size remembered)) {
             Size = new Size(Math.Min(remembered.Width, screen.Width - 20), Math.Min(remembered.Height, screen.Height - 20));
         }
+        if (_body != null) {
+            _body.HandleCreated += (_, _) => HudTheme.ApplyNativeTheme(_body);
+        }
+        Animator.Entrance(this);
         _ready = true;
         Resize += (_, _) => Reflow();
         ResizeEnd += (_, _) => RememberedSizes[SizeKey] = Size;
@@ -601,7 +605,7 @@ internal sealed partial class AskReplyForm : Form {
     private void OnCaptionPaint(object? sender, PaintEventArgs e) {
         HudTheme.Prepare(e.Graphics);
         var dot = Loc.Mirror(new Rectangle(22, _caption.Height / 2 - 4, 8, 8), _caption.Width);
-        using (var brush = new SolidBrush(HudTheme.Ink)) {
+        using (var brush = new SolidBrush(HudTheme.Accent)) {
             e.Graphics.FillEllipse(brush, dot);
         }
         var title = Loc.Mirror(new Rectangle(40, 0, _caption.Width - 40 - 60, _caption.Height), _caption.Width);

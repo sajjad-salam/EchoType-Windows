@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace EchoType.Ui;
 
 /// <summary>
@@ -7,9 +9,15 @@ namespace EchoType.Ui;
 /// </summary>
 internal static class DialogTheme {
 
-    private static readonly Color Selection = Color.FromArgb(225, 235, 255);
-    private static readonly Color SelectionText = Color.FromArgb(17, 45, 95);
-    private static readonly Color Alternating = Color.FromArgb(252, 252, 251);
+    /// <summary>How a standard button is drawn, and its hover and press springs.</summary>
+    private sealed class Skin {
+        public HudButton.Kind Kind;
+        public readonly Spring Hover = new(0, 0.28f, 1f);
+        public readonly Spring Press = new(0, 0.30f, 0.55f);
+        public PointF Pointer;
+    }
+
+    private static readonly ConditionalWeakTable<Button, Skin> Skins = [];
 
     public static void Apply(Form form) {
         form.AutoScaleMode = AutoScaleMode.Dpi;
@@ -20,6 +28,7 @@ internal static class DialogTheme {
         form.KeyPreview = true;
 
         StyleChildren(form, form);
+        Animator.Entrance(form);
         form.HandleCreated += (_, _) => HudTheme.ApplyChrome(form, paper: true);
         form.Shown += (_, _) => {
             HudTheme.ApplyChrome(form, paper: true);
@@ -30,22 +39,59 @@ internal static class DialogTheme {
     /// <summary>Styles controls added after <see cref="Apply"/> (e.g. a wizard's next step).</summary>
     public static void Restyle(Form form) => StyleChildren(form, form);
 
-    public static void Primary(Button button) {
-        button.FlatStyle = FlatStyle.Flat;
-        button.BackColor = HudTheme.Ink;
-        button.ForeColor = HudTheme.OnInk;
-        button.FlatAppearance.BorderColor = HudTheme.Ink;
-        button.FlatAppearance.MouseOverBackColor = HudTheme.InkHover;
-        button.FlatAppearance.MouseDownBackColor = Color.Black;
-        button.Font = HudTheme.BodyBold;
+    public static void Primary(Button button) => Dress(button, HudButton.Kind.Primary);
+
+    public static void Danger(Button button) => Dress(button, HudButton.Kind.Danger);
+
+    /// <summary>
+    /// Draws a standard button as the main window's glass pill, springs included, while
+    /// keeping its native behaviour (default button, mnemonics, accessibility).
+    /// </summary>
+    private static void Dress(Button button, HudButton.Kind kind) {
+        if (Skins.TryGetValue(button, out Skin? known)) {
+            known.Kind = kind;
+            button.Invalidate();
+            return;
+        }
+        var skin = new Skin { Kind = kind };
+        Skins.Add(button, skin);
+        void Animate() => Animator.Start(button, dt => {
+            bool more = skin.Hover.Step(dt) | skin.Press.Step(dt);
+            button.Invalidate();
+            return more;
+        });
+        button.MouseEnter += (_, _) => { skin.Hover.Target = 1; Animate(); };
+        button.MouseLeave += (_, _) => { skin.Hover.Target = 0; skin.Press.Target = 0; Animate(); };
+        button.MouseDown += (_, _) => { skin.Press.Target = 1; Animate(); };
+        button.MouseUp += (_, _) => { skin.Press.Target = 0; Animate(); };
+        button.MouseMove += (_, e) => { skin.Pointer = e.Location; button.Invalidate(); };
+        button.Paint += (_, e) => {
+            HudTheme.Prepare(e.Graphics);
+            Glass.PaintBehind(e.Graphics, button);
+            HudButton.Paint(e.Graphics, button, skin.Kind, button.Text.Replace("&&", "&"), HudTheme.SmallBold,
+                skin.Hover.Value, skin.Press.Value, skin.Pointer, button.Focused);
+        };
     }
 
-    public static void Danger(Button button) {
-        button.FlatStyle = FlatStyle.Flat;
-        button.BackColor = HudTheme.NegativeWash;
-        button.ForeColor = HudTheme.Negative;
-        button.FlatAppearance.BorderColor = Color.FromArgb(248, 190, 190);
-        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(255, 226, 226);
+    /// <summary>Re-applies what standard controls copy from the theme, after it changed.</summary>
+    public static void RefreshNative(Control parent) {
+        foreach (Control control in parent.Controls) {
+            if (control is DataGridView grid) {
+                StyleGrid(grid);
+            } else if (control is TextBoxBase or ListBox or ComboBox && control.IsHandleCreated) {
+                HudTheme.ApplyNativeTheme(control);
+            }
+            RefreshNative(control);
+        }
+    }
+
+    /// <summary>Dark scrollbars where the theme needs them, as soon as the control has a window.</summary>
+    private static void ThemeNative(Control control) {
+        if (control.IsHandleCreated) {
+            HudTheme.ApplyNativeTheme(control);
+        } else {
+            control.HandleCreated += (_, _) => HudTheme.ApplyNativeTheme(control);
+        }
     }
 
     public static Label Heading(string text) => new() {
@@ -70,6 +116,9 @@ internal static class DialogTheme {
             switch (control) {
                 case DataGridView grid:
                     StyleGrid(grid);
+                    foreach (Control bar in grid.Controls) {
+                        ThemeNative(bar);
+                    }
                     break;
                 case Button button:
                     StyleButton(form, button);
@@ -78,21 +127,24 @@ internal static class DialogTheme {
                     text.BackColor = HudTheme.Surface;
                     text.ForeColor = HudTheme.Ink;
                     text.BorderStyle = BorderStyle.FixedSingle;
+                    ThemeNative(text);
                     break;
                 case ComboBox combo:
                     combo.BackColor = HudTheme.Surface;
                     combo.ForeColor = HudTheme.Ink;
                     combo.FlatStyle = FlatStyle.Flat;
+                    ThemeNative(combo);
                     break;
                 case ListBox list:
                     list.BackColor = HudTheme.Surface;
                     list.ForeColor = HudTheme.Ink;
                     list.BorderStyle = BorderStyle.FixedSingle;
                     list.IntegralHeight = false;
+                    ThemeNative(list);
                     break;
                 case LinkLabel link:
                     link.LinkColor = HudTheme.Info;
-                    link.ActiveLinkColor = Color.FromArgb(29, 78, 216);
+                    link.ActiveLinkColor = HudTheme.Ink;
                     link.VisitedLinkColor = HudTheme.Info;
                     break;
                 case Label label when label.ForeColor == SystemColors.GrayText:
@@ -119,17 +171,13 @@ internal static class DialogTheme {
     private static void StyleButton(Form form, Button button) {
         button.FlatStyle = FlatStyle.Flat;
         button.UseVisualStyleBackColor = false;
-        button.BackColor = HudTheme.Surface;
-        button.ForeColor = HudTheme.Ink;
-        button.FlatAppearance.BorderColor = HudTheme.HairlineStrong;
-        button.FlatAppearance.MouseOverBackColor = HudTheme.Well;
-        button.FlatAppearance.MouseDownBackColor = HudTheme.WellHover;
-        button.Padding = new Padding(12, 5, 12, 5);
+        button.FlatAppearance.BorderSize = 0;
+        button.Padding = new Padding(14, 5, 14, 5);
         button.MinimumSize = new Size(0, Scale(form, 36));
         button.Cursor = Cursors.Hand;
 
-        if (ReferenceEquals(form.AcceptButton, button)) {
-            Primary(button);
+        if (!Skins.TryGetValue(button, out _)) {
+            Dress(button, ReferenceEquals(form.AcceptButton, button) ? HudButton.Kind.Primary : HudButton.Kind.Ghost);
         }
     }
 
@@ -147,8 +195,8 @@ internal static class DialogTheme {
         grid.DefaultCellStyle = new DataGridViewCellStyle(grid.DefaultCellStyle) {
             BackColor = HudTheme.Surface,
             ForeColor = HudTheme.Ink,
-            SelectionBackColor = Selection,
-            SelectionForeColor = SelectionText,
+            SelectionBackColor = HudTheme.Selection,
+            SelectionForeColor = HudTheme.Ink,
             Padding = new Padding(10, 5, 10, 5),
             Font = HudTheme.BodyText,
         };
@@ -156,7 +204,7 @@ internal static class DialogTheme {
         // grid default here would also force WrapMode=False onto every other row and turn
         // a column's multi-line editor single-line (pasted text then stops at the first line).
         grid.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle {
-            BackColor = Alternating,
+            BackColor = HudTheme.Alternating,
         };
         grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle(grid.ColumnHeadersDefaultCellStyle) {
             BackColor = HudTheme.Well,

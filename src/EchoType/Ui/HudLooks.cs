@@ -11,13 +11,15 @@ internal enum HudStyle {
     Neon,
     Minimal,
     Dots,
+    Liquid,
 }
 
-/// <summary>Dark, light, or whatever Windows uses for apps.</summary>
+/// <summary>Dark, light, whatever Windows uses for apps, or the app's own theme.</summary>
 internal enum HudTone {
     Dark,
     Light,
     System,
+    Theme,
 }
 
 internal enum HudWave {
@@ -61,7 +63,7 @@ internal static class HudLooks {
 
     public const int CloseSizeDip = 28;
 
-    public static readonly HudStyle[] All = Enum.GetValues<HudStyle>();
+    public static readonly HudStyle[] All = [HudStyle.Liquid, .. Enum.GetValues<HudStyle>().Where(s => s != HudStyle.Liquid)];
 
     public static string Id(HudStyle style) => style.ToString().ToLowerInvariant();
 
@@ -72,6 +74,7 @@ internal static class HudLooks {
         Enum.TryParse(id, ignoreCase: true, out HudTone t) && Enum.IsDefined(t) ? t : HudTone.Dark;
 
     public static string Name(HudStyle style) => style switch {
+        HudStyle.Liquid => Loc.T("Liquid Glass"),
         HudStyle.Aurora => Loc.T("Aurora"),
         HudStyle.Glass => Loc.T("Glass"),
         HudStyle.Neon => Loc.T("Neon"),
@@ -93,10 +96,12 @@ internal static class HudLooks {
     public static bool IsLight(HudTone tone) => tone switch {
         HudTone.Light => true,
         HudTone.System => SystemUsesLight(),
+        HudTone.Theme => !HudTheme.IsDark,
         _ => false,
     };
 
     public static HudShape Shape(HudStyle style) => style switch {
+        HudStyle.Liquid => new HudShape(388, 60, -1, true, HudWave.Bars, 172),
         HudStyle.Aurora => new HudShape(404, 62, 22, true, HudWave.Bars, 180),
         HudStyle.Glass => new HudShape(384, 58, -1, true, HudWave.Curve, 172),
         HudStyle.Neon => new HudShape(404, 62, 16, true, HudWave.Lines, 184),
@@ -113,6 +118,22 @@ internal static class HudLooks {
     private static Color C(int r, int g, int b, int a = 255) => Color.FromArgb(a, r, g, b);
 
     public static HudPalette Palette(HudStyle style, bool light) => (style, light) switch {
+        // Coloured by the app theme; the fill is only the tint over the refracted screen.
+        (HudStyle.Liquid, false) => new HudPalette(
+            C(30, 32, 40, 150), C(16, 17, 24, 170), C(255, 255, 255, 90),
+            C(250, 251, 253), C(206, 210, 220), C(255, 92, 92),
+            [Color.White, HudTheme.Lerp(HudTheme.Accent, Color.White, 0.55f), HudTheme.Lerp(HudTheme.Accent2, Color.White, 0.45f)], C(255, 255, 255, 80),
+            C(255, 255, 255, 48), HudTheme.Lerp(HudTheme.Accent, Color.White, 0.35f), HudTheme.Lerp(HudTheme.Accent2, Color.White, 0.55f), C(110, 231, 180),
+            C(255, 255, 255, 34), C(255, 255, 255, 60), C(244, 246, 250),
+            C(255, 255, 255, 44), HudTheme.Accent, 9),
+        (HudStyle.Liquid, true) => new HudPalette(
+            C(255, 255, 255, 150), C(244, 247, 252, 175), C(255, 255, 255, 235),
+            C(18, 20, 28), C(70, 76, 90), C(225, 40, 40),
+            [HudTheme.IsDark ? C(17, 17, 17) : HudTheme.Accent, HudTheme.IsDark ? C(70, 70, 80) : HudTheme.Accent2], C(20, 24, 40, 60),
+            C(15, 23, 42, 34), HudTheme.Accent, HudTheme.Accent2, C(17, 122, 56),
+            C(15, 23, 42, 20), C(15, 23, 42, 30), C(40, 44, 56),
+            C(255, 255, 255, 120), HudTheme.Accent, 8),
+
         (HudStyle.Aurora, false) => new HudPalette(
             C(22, 20, 38, 248), C(12, 12, 22, 248), C(255, 255, 255, 30),
             C(240, 238, 255), C(160, 156, 190), C(244, 114, 182),
@@ -225,7 +246,7 @@ internal static class HudLooks {
     // ── Surface ───────────────────────────────────────────────
 
     /// <summary>Shadow, glow, fill, highlight and border of the pill.</summary>
-    public static void DrawSurface(Graphics g, Rectangle pill, float radius, HudStyle style, HudPalette p, float level, float scale) {
+    public static void DrawSurface(Graphics g, RectangleF pill, float radius, HudStyle style, HudPalette p, float level, float scale, LiquidLens? lens = null) {
         // Soft drop shadow.
         int steps = Math.Max(4, (int)(10 * scale));
         for (int i = steps; i >= 1; i--) {
@@ -246,6 +267,11 @@ internal static class HudLooks {
                 using var halo = new SolidBrush(Alpha(p.Glow, (int)((style == HudStyle.Neon ? 9 : 7) * strength * (7 - i))));
                 g.FillPath(halo, haloPath);
             }
+        }
+
+        if (style == HudStyle.Liquid && lens != null) {
+            lens.Draw(g, pill, radius, p, scale);
+            return;
         }
 
         using var path = HudTheme.Rounded(new RectangleF(pill.X, pill.Y, pill.Width, pill.Height), radius);
@@ -284,6 +310,34 @@ internal static class HudLooks {
             using var pen = new Pen(p.Border, borderW);
             g.DrawPath(pen, path);
         }
+    }
+
+    /// <summary>
+    /// Text for the pills. They are see-through bitmaps, where GDI text (TextRenderer) loses its
+    /// smooth edges; GDI+ blends properly. Takes the same flags.
+    /// </summary>
+    public static void DrawText(Graphics g, string text, Font font, Rectangle bounds, Color color, TextFormatFlags flags) {
+        bool rtl = (flags & TextFormatFlags.RightToLeft) != 0;
+        bool right = (flags & TextFormatFlags.Right) != 0;
+        using var format = new StringFormat(StringFormat.GenericTypographic) {
+            // Near is the side reading starts from.
+            Alignment = right == rtl ? StringAlignment.Near : StringAlignment.Far,
+            LineAlignment = (flags & TextFormatFlags.VerticalCenter) != 0 ? StringAlignment.Center : StringAlignment.Near,
+            Trimming = (flags & TextFormatFlags.EndEllipsis) != 0 ? StringTrimming.EllipsisCharacter : StringTrimming.None,
+        };
+        format.FormatFlags &= ~StringFormatFlags.LineLimit;
+        if (rtl) {
+            format.FormatFlags |= StringFormatFlags.DirectionRightToLeft;
+        }
+        if ((flags & TextFormatFlags.WordBreak) == 0) {
+            format.FormatFlags |= StringFormatFlags.NoWrap;
+        }
+        var hint = g.TextRenderingHint;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        using (var brush = new SolidBrush(color)) {
+            g.DrawString(text, font, brush, bounds, format);
+        }
+        g.TextRenderingHint = hint;
     }
 
     // ── Listening content ─────────────────────────────────────
@@ -328,7 +382,7 @@ internal static class HudLooks {
             int labelLeft = (int)(pill.Left + pad + 18 * scale);
             var labelBounds = Mirror(new Rectangle(labelLeft, pill.Top,
                 Math.Max((int)(60 * scale), waveLeft - (int)(8 * scale) - labelLeft), pill.Height), pill, rtl);
-            TextRenderer.DrawText(g, title, font, labelBounds, p.Text,
+            DrawText(g, title, font, labelBounds, p.Text,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding
                 | (rtl ? TextFormatFlags.RightToLeft | TextFormatFlags.Right : TextFormatFlags.Left));
         } else {

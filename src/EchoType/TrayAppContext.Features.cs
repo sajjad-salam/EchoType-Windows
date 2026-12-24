@@ -34,6 +34,11 @@ internal sealed partial class TrayAppContext {
 
     /// <summary>Called once at the end of the constructor.</summary>
     private void InitFeatures() {
+        AppThemes.FollowWindows(() => {
+            AppThemes.Switch(AppThemes.Auto);
+        });
+        // The pill and the status colours take the new theme once it has faded in.
+        AppThemes.Changed += ApplyHudLook;
         TranscriptHistory.Enabled = _settings.HistoryEnabled;
         TranscriptHistory.Limit = _settings.HistoryLimit;
 
@@ -588,6 +593,17 @@ internal sealed partial class TrayAppContext {
         Log.Write("settings: progressPillHideMs=" + ms);
     }
 
+    private void SetAppTheme(string id) {
+        id = AppThemes.ParseId(id);
+        if (_settings.AppThemeName != id) {
+            _settings.AppThemeName = id;
+            _settings.Save();
+            Log.Write("settings: appTheme=" + id);
+        }
+        AppThemes.Switch(id);
+        NotifyUi();
+    }
+
     private void SetHudStyle(HudStyle style) {
         string id = HudLooks.Id(style);
         if (_settings.HudStyleName != id) {
@@ -823,6 +839,7 @@ internal sealed partial class TrayAppContext {
     void IAppWindowHost.SetRemoteSelectors(bool value) => SetRemoteSelectors(value);
     void IAppWindowHost.SetTranslationProvider(TranslationProvider provider) => SetTranslationProvider(provider);
     void IAppWindowHost.SetProgressPillHideMs(int ms) => SetProgressPillHideMs(ms);
+    void IAppWindowHost.SetAppTheme(string id) => SetAppTheme(id);
     void IAppWindowHost.SetHudStyle(HudStyle style) => SetHudStyle(style);
     void IAppWindowHost.SetHudTone(HudTone tone) => SetHudTone(tone);
     void IAppWindowHost.PreviewHud() => PreviewHud();

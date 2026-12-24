@@ -69,8 +69,6 @@ internal static class HudTheme {
     public const int PillRadiusDip = 18;
     public const int ControlRadiusDip = 11;
     public const int CaptionHeightDip = 64;
-    public const int InDurationMs = 320;
-    public const int OutDurationMs = 240;
 
     public static readonly Font Hero = Font(21f, FontStyle.Bold);
     public static readonly Font Display = Font(16f, FontStyle.Bold);
@@ -85,7 +83,7 @@ internal static class HudTheme {
     /// <summary>Segoe Fluent Icons (Windows 11) or Segoe MDL2 Assets (Windows 10); null when neither is installed.</summary>
     public static readonly Font? Icons = IconFont(12f);
 
-    public static Color Accent(OverlayKind kind) => kind switch {
+    public static Color NoticeAccent(OverlayKind kind) => kind switch {
         OverlayKind.Success => Mint,
         OverlayKind.Warning => Amber,
         OverlayKind.Error => Red,
@@ -338,8 +336,6 @@ internal static class HudTheme {
     }
 
     public static float EaseOutCubic(float t) => 1 - MathF.Pow(1 - t, 3);
-
-    public static float EaseInCubic(float t) => t * t * t;
 
     public static int Lerp(int a, int b, float t) => a + (int)((b - a) * t);
 

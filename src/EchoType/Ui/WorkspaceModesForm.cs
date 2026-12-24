@@ -175,7 +175,7 @@ internal sealed class WorkspaceModesForm : Form {
             return;
         }
         var match = WorkspaceMode.Match(phrase, ReadGrid(out _));
-        _testResult.ForeColor = match == null ? SystemColors.GrayText : Color.SeaGreen;
+        _testResult.ForeColor = match == null ? HudTheme.InkSoft : HudTheme.Positive;
         _testResult.Text = match == null
             ? Loc.T("→ no mode (would paste as text)")
             : "→ " + match.Name + " (" + match.Shortcut + ")";

@@ -161,6 +161,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         _settings = Settings.Load();
         // Before any font or window exists: HudTheme builds its fonts from the language.
         Loc.Apply(_settings.UiLanguage);
+        AppThemes.Init(_settings.AppThemeName);
         // keepStandby: cancel swaps to a second preloaded page instead of waiting on a reload.
         _web = new ChatGPTWebController(ChatSite.For(_settings.TranscriptionProvider), keepStandby: true);
         _hotkey = new HotkeyMonitor();

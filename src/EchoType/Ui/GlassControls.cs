@@ -316,9 +316,9 @@ internal sealed class GlassStepper : LiquidControl {
     public GlassStepper() {
         SetStyle(ControlStyles.Selectable, false);
         TabStop = false;
-        Height = 36;
         _box = new TextBox {
             BorderStyle = BorderStyle.None,
+            AutoSize = false,
             TextAlign = HorizontalAlignment.Center,
             BackColor = HudTheme.Surface,
             ForeColor = HudTheme.Ink,
@@ -338,6 +338,7 @@ internal sealed class GlassStepper : LiquidControl {
             e.Handled = e.SuppressKeyPress = true;
         };
         Controls.Add(_box);
+        Height = 36;
         _repeat = new System.Windows.Forms.Timer();
         _repeat.Tick += (_, _) => {
             _repeat.Interval = 60;
@@ -351,7 +352,8 @@ internal sealed class GlassStepper : LiquidControl {
 
     protected override void OnLayout(LayoutEventArgs levent) {
         base.OnLayout(levent);
-        _box.SetBounds(EndWidth, (Height - _box.Height) / 2, Math.Max(10, Width - EndWidth * 2), _box.Height);
+        int h = _box.Font.Height + 4;
+        _box.SetBounds(EndWidth, (Height - h) / 2, Math.Max(10, Width - EndWidth * 2), h);
     }
 
     protected override void OnMouseDown(MouseEventArgs e) {
@@ -414,6 +416,7 @@ internal sealed class GlassField : GlassPanel {
     public GlassField(TextBox box) {
         _box = box;
         box.BorderStyle = BorderStyle.None;
+        box.AutoSize = false; // the automatic height clips descenders
         Controls.Add(box);
         Cursor = Cursors.IBeam;
         Click += (_, _) => box.Focus();
@@ -450,7 +453,8 @@ internal sealed class GlassField : GlassPanel {
         base.OnLayout(levent);
         int lead = HudTheme.Dip(this, 34);
         int trail = HudTheme.Dip(this, 14);
-        _box.Bounds = Loc.Mirror(new Rectangle(lead, (Height - _box.Height) / 2, Math.Max(10, Width - lead - trail), _box.Height), Width);
+        int h = _box.Font.Height + 4;
+        _box.Bounds = Loc.Mirror(new Rectangle(lead, (Height - h) / 2, Math.Max(10, Width - lead - trail), h), Width);
     }
 }
 

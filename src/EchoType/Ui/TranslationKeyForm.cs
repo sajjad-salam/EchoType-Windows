@@ -98,12 +98,12 @@ internal sealed class TranslationKeyForm : Form {
     private async Task TestAsync() {
         string key = _keyBox.Text.Trim();
         if (key.Length == 0) {
-            _status.ForeColor = SystemColors.GrayText;
+            _status.ForeColor = HudTheme.InkSoft;
             _status.Text = Loc.T("Enter a key first.");
             return;
         }
         _test.Enabled = false;
-        _status.ForeColor = SystemColors.GrayText;
+        _status.ForeColor = HudTheme.InkSoft;
         _status.Text = Loc.T("Testing…");
         var started = DateTime.UtcNow;
         string? error = null;

@@ -96,7 +96,7 @@ internal sealed class ModelShortcutsForm : Form {
 
     private void WireCapture(TextBox box, Action<int> assign) {
         box.GotFocus += (_, _) => {
-            box.BackColor = Color.FromArgb(232, 242, 255);
+            box.BackColor = HudTheme.InfoWash;
             _hotkey.CaptureKeys = true;
             if ((box == _chatgptBox ? _chatgptVk : _geminiVk) == 0) {
                 box.Text = Loc.T("Press a key…");
@@ -104,7 +104,7 @@ internal sealed class ModelShortcutsForm : Form {
         };
         box.LostFocus += (_, _) => {
             _hotkey.CaptureKeys = false;
-            box.BackColor = SystemColors.Window;
+            box.BackColor = HudTheme.Surface;
             box.Text = HotkeyLabel(box == _chatgptBox ? _chatgptVk : _geminiVk);
         };
         box.Tag = assign;

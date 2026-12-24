@@ -41,8 +41,8 @@ internal sealed record AppTheme(string Id, string Name, bool Dark, Color Base, C
         Set(Role.HairlineStrong, Mix(Base, lift, Dark ? 0.26f : 0.17f));
         Set(Role.Rule, Mix(Base, lift, Dark ? 0.13f : 0.06f));
         Set(Role.Ink, ink);
-        Set(Role.InkSoft, Mix(ink, Base, Dark ? 0.20f : 0.25f));
-        Set(Role.InkMuted, Mix(ink, Base, Dark ? 0.32f : 0.36f));
+        Set(Role.InkSoft, Mix(ink, Base, Dark ? 0.14f : 0.20f));
+        Set(Role.InkMuted, Mix(ink, Base, Dark ? 0.24f : 0.29f));
         Set(Role.ToggleOff, Mix(Base, lift, Dark ? 0.26f : 0.16f));
 
         Color onAccent = Luminance(Accent) > 0.32f ? Color.FromArgb(18, 18, 22) : Color.White;
@@ -62,7 +62,7 @@ internal sealed record AppTheme(string Id, string Name, bool Dark, Color Base, C
         Set(Role.Selection, Mix(surface, Accent, Dark ? 0.32f : 0.15f));
         Set(Role.Alternating, Mix(surface, Base, 0.35f));
         for (int i = 0; i < 4; i++) {
-            Set(Role.Cloud1 + i, Clouds[i % Clouds.Length]);
+            Set(Role.Cloud1 + i, Mix(Clouds[i % Clouds.Length], Base, Dark ? 0.28f : 0f));
         }
         return c;
     }
@@ -147,6 +147,9 @@ internal static class AppThemes {
 
     // ── Cross-fade ────────────────────────────────────────────
 
+    /// <summary>The new theme is fully in place (after the cross-fade).</summary>
+    public static event Action? Changed;
+
     private static readonly object FadeKey = new();
 
     // Controls keep their colours as plain values, so remember which role each one plays.
@@ -198,6 +201,7 @@ internal static class AppThemes {
                     DialogTheme.RefreshNative(form);
                 }
             }
+            Changed?.Invoke();
         }
 
         bool wasDark = HudTheme.IsDark;

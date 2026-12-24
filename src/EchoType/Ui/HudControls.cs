@@ -227,10 +227,10 @@ internal sealed class HudButton : LiquidControl {
     }
 
     protected override void Draw(Graphics g) =>
-        Paint(g, this, _kind, Text, Font, Hover.Value, Press.Value, Pointer);
+        Paint(g, this, _kind, Text, Font, Hover.Value, Press.Value, Pointer, Focused && ShowFocusCues);
 
     /// <summary>The one button look, shared with the dialogs' standard buttons (<see cref="DialogTheme"/>).</summary>
-    public static new void Paint(Graphics g, Control c, Kind kind, string text, Font font, float hover, float press, PointF pointer) {
+    public static new void Paint(Graphics g, Control c, Kind kind, string text, Font font, float hover, float press, PointF pointer, bool focusRing) {
         // Two dips of headroom so the bounce on release isn't clipped.
         float room = HudTheme.DipF(c, 2);
         var rect = new RectangleF(room, room, c.Width - room * 2 - 1, c.Height - room * 2 - 1);
@@ -271,7 +271,7 @@ internal sealed class HudButton : LiquidControl {
                 ink = HudTheme.Ink;
                 break;
         }
-        if (c.Focused && (c as LiquidControl)?.ShowFocusCues != false) {
+        if (focusRing) {
             var ring = RectangleF.Inflate(rect, -room, -room);
             using var ringPath = HudTheme.Rounded(ring, ring.Height / 2);
             using var pen = new Pen(Color.FromArgb(150, kind is Kind.Primary ? HudTheme.OnAccent : HudTheme.Accent), 1.5f);
@@ -844,6 +844,14 @@ internal sealed class HudSettingRow : Control, IGlassHost {
         _trailingWidthDip = widthDip;
         _trailingHeightDip = heightDip;
         Controls.Add(control);
+        if (heightDip == 0) {
+            // Drop-downs only settle on their height once shown; centre them again then.
+            control.VisibleChanged += (_, _) => {
+                if (control.Visible && IsHandleCreated) {
+                    BeginInvoke(PerformLayout);
+                }
+            };
+        }
         PerformLayout();
     }
 

@@ -106,15 +106,22 @@ internal sealed class Settings {
     public int ProgressPillHideMs { get; set; } = 1200;
 
     /// <summary>
-    /// Design of the pill that slides up while you dictate: "classic", "aurora", "glass",
+    /// Theme of EchoType's windows (<see cref="Ui.AppThemes"/>), or "auto" to follow Windows.
+    /// Null only in a config from before themes existed.
+    /// </summary>
+    [JsonPropertyName("appTheme")]
+    public string? AppThemeName { get; set; }
+
+    /// <summary>
+    /// Design of the pill that slides up while you dictate: "liquid", "classic", "aurora", "glass",
     /// "neon", "minimal" or "dots" (<see cref="Ui.HudStyle"/>). Unknown values mean classic.
     /// </summary>
     [JsonPropertyName("hudStyle")]
-    public string HudStyleName { get; set; } = "classic";
+    public string HudStyleName { get; set; } = "liquid";
 
-    /// <summary>"dark", "light" or "system" (follow the Windows app theme).</summary>
+    /// <summary>"dark", "light", "system" (follow Windows) or "theme" (follow <see cref="AppThemeName"/>).</summary>
     [JsonPropertyName("hudTone")]
-    public string HudToneName { get; set; } = "dark";
+    public string HudToneName { get; set; } = "theme";
 
     /// <summary>
     /// When false (default), hold a recording shortcut to talk and release to stop.
@@ -510,10 +517,20 @@ internal sealed class Settings {
                 var defaults = new Settings();
                 defaults.TranslateSelectionTargetLanguage = defaults.TranslateTargetLanguage;
                 defaults.SetupCompleted = false;
+                defaults.AppThemeName = Ui.AppThemes.Auto;
                 defaults.Save();
                 return defaults;
             }
             var loaded = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), JsonOptions) ?? new Settings();
+            if (loaded.AppThemeName == null) {
+                // First run with themes: a pill still on the old default moves to the new look.
+                // One the user picked stays.
+                loaded.AppThemeName = Ui.AppThemes.Auto;
+                if (loaded.HudStyleName == "classic" && loaded.HudToneName == "dark") {
+                    loaded.HudStyleName = "liquid";
+                    loaded.HudToneName = "theme";
+                }
+            }
             loaded.CustomCommands ??= [];
             loaded.GeminiCustomCommands ??= [];
             loaded.HotkeyVks ??= [];

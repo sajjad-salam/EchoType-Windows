@@ -80,7 +80,7 @@ internal sealed class ShortcutPickerForm : Form {
             Text = CurrentLabel(),
         };
         _hotkeyBox.GotFocus += (_, _) => {
-            _hotkeyBox.BackColor = Color.FromArgb(232, 242, 255);
+            _hotkeyBox.BackColor = HudTheme.InfoWash;
             if (_chordMode) {
                 _hotkey.ResetCapture();
                 _hotkey.CaptureMaxKeys = HotkeyChord.MaxKeys;
@@ -93,7 +93,7 @@ internal sealed class ShortcutPickerForm : Form {
         _hotkeyBox.LostFocus += (_, _) => {
             _hotkey.CaptureKeys = false;
             _hotkey.CaptureMaxKeys = 1;
-            _hotkeyBox.BackColor = SystemColors.Window;
+            _hotkeyBox.BackColor = HudTheme.Surface;
             _hotkeyBox.Text = CurrentLabel();
         };
 

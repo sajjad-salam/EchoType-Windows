@@ -52,13 +52,9 @@ internal sealed class StatusOverlay : Form {
     private const int LiveMaxLines = 3;
     private const int BarCount = 32;
     private const int CloseSizeDip = 28;
-    private const int TimerMs = 16;
     private const int NoticeHoldMs = 3400;
-    private const int InDurationMs = 320;
-    private const int OutDurationMs = 240;
     private const int WorkWidthDip = 304;
     private const int WorkHeightDip = 48;
-    private const int MorphDurationMs = 220;
     private const int FinishHoldMs = 260;
 
     private static StatusOverlay? _instance;
@@ -93,13 +89,19 @@ internal sealed class StatusOverlay : Form {
     private string _liveShown = "";
     private bool _liveRtl;
     private OverlayKind _kind = OverlayKind.Info;
+    /// <summary>Where the content goes: the pill at rest.</summary>
     private Rectangle _pill;
+    /// <summary>The glass as drawn this frame, mid-stretch while it appears, leaves or reshapes.</summary>
+    private RectangleF _shape;
     private Rectangle _close;
     private bool _closeHover;
     private bool _closePressed;
-    private float _progress;
+    /// <summary>0 off screen, 1 at rest. Kept across show and hide, so a pill called back mid-exit turns around.</summary>
+    private readonly Spring _rise = new(0, 0.44f, 0.72f);
+    /// <summary>0 a small drop, 1 full width. Slower than the rise, so it lands and then spreads.</summary>
+    private readonly Spring _spread = new(0, 0.52f, 0.70f);
+    private LiquidLens? _lens;
     private byte _opacity;
-    private long _motionStarted;
     private long _noticeShownAt;
     private float _time;
     private float _smoothed;
@@ -119,7 +121,7 @@ internal sealed class StatusOverlay : Form {
     private float _workTau = 2f;
     private bool _workFinishing;
     private long _workFinishedAt;
-    private long _workLastTick;
+    private long _tickedAt;
     private long _workShownAt;
     // Slid away because the wait ran long: later stages of the same run stay hidden.
     private bool _parked;
@@ -128,7 +130,7 @@ internal sealed class StatusOverlay : Form {
     private bool _morphing;
     private Size _morphFrom;
     private Size _morphTo;
-    private long _morphStarted;
+    private readonly Spring _morph = new(0, 0.40f, 0.72f);
     private bool _anchorTop;
     private bool _light;
     private HudPalette _pal = HudLooks.Palette(HudStyle.Classic, false);
@@ -302,7 +304,6 @@ internal sealed class StatusOverlay : Form {
             hud._workCap = Math.Clamp(Math.Max(cap, hud._workProgress + 0.05f), 0.05f, 0.97f);
             hud._workFinishing = false;
             hud._workFinishedAt = 0;
-            hud._workLastTick = 0;
             if (hud._parked) {
                 return;
             }
@@ -400,7 +401,7 @@ internal sealed class StatusOverlay : Form {
         _bodyFont = HudTheme.Font(10f);
         _detailFont = HudTheme.Font(9f);
 
-        _tick = new System.Windows.Forms.Timer { Interval = TimerMs };
+        _tick = new System.Windows.Forms.Timer { Interval = Animator.FrameMs };
         _tick.Tick += (_, _) => OnTick();
 
         MouseDown += (_, e) => {
@@ -481,6 +482,7 @@ internal sealed class StatusOverlay : Form {
             _bodyFont.Dispose();
             _detailFont.Dispose();
             _canvas?.Dispose();
+            _lens?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -518,6 +520,9 @@ internal sealed class StatusOverlay : Form {
             morph = morph && oldPill.Width > 0 && oldPill != _pill.Size;
 
             if (!Visible) {
+                CaptureBackdrop();
+                _rise.Snap(0);
+                _spread.Snap(0);
                 Location = new Point(_restX, _hiddenY);
                 Size = new Size(_targetWidth, _targetHeight);
                 Show();
@@ -531,7 +536,8 @@ internal sealed class StatusOverlay : Form {
 
             if (wasVisible && _motion != Motion.Out) {
                 _motion = Motion.Idle;
-                _progress = 1;
+                _rise.Snap(1);
+                _spread.Snap(1);
                 _opacity = 255;
                 if (morph) {
                     StartMorph(oldPill);
@@ -540,12 +546,12 @@ internal sealed class StatusOverlay : Form {
                 }
             } else {
                 _motion = Motion.In;
-                _progress = 0;
-                _opacity = 0;
-                _motionStarted = Environment.TickCount64;
-                Location = new Point(_restX, _hiddenY);
+                (_rise.Response, _rise.Damping) = (0.44f, 0.72f);
+                (_spread.Response, _spread.Damping) = (0.52f, 0.70f);
+                _rise.Target = _spread.Target = 1;
+                ApplyMotion();
             }
-            _tick.Start();
+            StartTicking();
             PaintFrame();
         } catch (Exception ex) {
             Log.Write("hud: show failed: " + ex.Message);
@@ -563,9 +569,46 @@ internal sealed class StatusOverlay : Form {
             EndMorph();
         }
         _motion = Motion.Out;
-        _progress = 0;
-        _motionStarted = Environment.TickCount64;
+        // No bounce on the way out: it gathers into a drop and sinks.
+        (_rise.Response, _rise.Damping) = (0.34f, 1f);
+        (_spread.Response, _spread.Damping) = (0.30f, 1f);
+        _rise.Target = _spread.Target = 0;
+        StartTicking();
+    }
+
+    private void StartTicking() {
+        if (!_tick.Enabled) {
+            _tickedAt = Environment.TickCount64;
+        }
         _tick.Start();
+    }
+
+    /// <summary>Window position, opacity and pill width for the current point in the rise.</summary>
+    private void ApplyMotion() {
+        _opacity = (byte)Math.Clamp(_rise.Value * 1.6f * 255, 0, 255);
+        Location = new Point(_restX, (int)MathF.Round(HudTheme.Lerp((float)_hiddenY, _restY, _rise.Value)));
+        // The overshoot must stay inside the window's shadow margin.
+        float grow = Math.Min(HudTheme.Lerp(0.34f, 1f, _spread.Value), 1 + ShadowDip * 1.2f * PxPerDip / Math.Max(1, _pill.Width));
+        float w = Math.Max(_pill.Height, _pill.Width * grow);
+        _shape = new RectangleF(_pill.X + (_pill.Width - w) / 2, _pill.Y, w, _pill.Height);
+    }
+
+    /// <summary>Liquid Glass bends what is behind it, so copy that part of the screen while the pill is still hidden.</summary>
+    private void CaptureBackdrop() {
+        _lens?.Dispose();
+        _lens = null;
+        if (_style != HudStyle.Liquid) {
+            return;
+        }
+        // Tall and wide enough for every pill it may turn into.
+        int w = Dip(LiveWidthDip + ShadowDip * 2);
+        int h = Dip(220);
+        int x = _restX + (_targetWidth - w) / 2;
+        int y = _anchorTop ? _restY : _restY + _targetHeight - h;
+        var area = Rectangle.Intersect(new Rectangle(x, y, w, h), SystemInformation.VirtualScreen);
+        if (area.Width > 8 && area.Height > 8) {
+            _lens = LiquidLens.Capture(area);
+        }
     }
 
     private void FinishHide() {
@@ -585,24 +628,19 @@ internal sealed class StatusOverlay : Form {
         if (IsDisposed) {
             return;
         }
-        _time += TimerMs / 1000f;
         long now = Environment.TickCount64;
+        float dt = Math.Clamp((now - _tickedAt) / 1000f, 0.001f, 0.06f);
+        _tickedAt = now;
+        _time += dt;
 
         if (_motion != Motion.Idle) {
-            int duration = _motion == Motion.In ? InDurationMs : OutDurationMs;
-            _progress = Math.Clamp((now - _motionStarted) / (float)duration, 0, 1);
-            float eased = _motion == Motion.In ? HudTheme.EaseOutCubic(_progress) : HudTheme.EaseInCubic(_progress);
-            int y = _motion == Motion.In
-                ? HudTheme.Lerp(_hiddenY, _restY, eased)
-                : HudTheme.Lerp(_restY, _hiddenY, eased);
-            _opacity = (byte)Math.Clamp(
-                (_motion == Motion.In ? eased : 1 - eased) * 255, 0, 255);
-            Location = new Point(_restX, y);
-            if (_progress >= 1) {
-                if (_motion == Motion.Out) {
-                    FinishHide();
-                    return;
-                }
+            bool moving = _rise.Step(dt) | _spread.Step(dt);
+            ApplyMotion();
+            if (_motion == Motion.Out && _rise.Value < 0.02f) {
+                FinishHide();
+                return;
+            }
+            if (!moving) {
                 _motion = Motion.Idle;
                 _opacity = 255;
                 Location = new Point(_restX, _restY);
@@ -621,11 +659,10 @@ internal sealed class StatusOverlay : Form {
         }
 
         if (_morphing) {
-            float t = Math.Clamp((now - _morphStarted) / (float)MorphDurationMs, 0, 1);
-            if (t >= 1) {
-                EndMorph();
+            if (_morph.Step(dt)) {
+                SetMorphShape(_morph.Value);
             } else {
-                SetMorphPill(HudTheme.EaseOutCubic(t));
+                EndMorph();
             }
         }
 
@@ -639,16 +676,16 @@ internal sealed class StatusOverlay : Form {
         }
 
         if (_mode == Mode.Listening) {
-            StepWave();
+            StepWave(dt);
         } else if (_mode == Mode.Working) {
-            StepWork(now);
+            StepWork(now, dt);
         }
         PaintFrame();
     }
 
-    private void StepWork(long now) {
+    private void StepWork(long now, float dt) {
         if (_workFinishing) {
-            _workProgress = Math.Min(1f, _workProgress + (1.02f - _workProgress) * 0.3f);
+            _workProgress = Math.Min(1f, _workProgress + (1.02f - _workProgress) * (1 - MathF.Pow(0.7f, dt / 0.031f)));
             if (_workProgress >= 1f) {
                 if (_workFinishedAt == 0) {
                     _workFinishedAt = now;
@@ -663,9 +700,6 @@ internal sealed class StatusOverlay : Form {
         }
         // Ease toward the stage cap (quick at first, slower as it nears it) plus a slow
         // creep so a long wait never looks frozen. Only CompleteWorking fills it to 100%.
-        // The WinForms timer ticks slower than its interval; advance by real elapsed time.
-        float dt = _workLastTick == 0 ? TimerMs / 1000f : Math.Clamp((now - _workLastTick) / 1000f, 0, 0.25f);
-        _workLastTick = now;
         float ease = Math.Max(0, (_workCap - _workProgress) * (1 - MathF.Exp(-dt / _workTau)));
         _workProgress = Math.Min(0.97f, _workProgress + ease + 0.002f * dt);
     }
@@ -686,23 +720,33 @@ internal sealed class StatusOverlay : Form {
         int shadow = Dip(ShadowDip);
         _morphFrom = from;
         _morphTo = _pill.Size;
-        _morphStarted = Environment.TickCount64;
+        _morph.Snap(0);
+        _morph.Target = 1;
         _morphing = true;
-        // The window covers both shapes while the pill animates between them.
+        // The window covers both shapes while the pill flows from one to the other.
         _targetWidth = Math.Max(from.Width, _morphTo.Width) + shadow * 2;
         _targetHeight = Math.Max(from.Height, _morphTo.Height) + shadow * 2;
         PlaceAnchor();
         Bounds = new Rectangle(_restX, _restY, _targetWidth, _targetHeight);
-        SetMorphPill(0);
+        // The new content is laid out where it will end up; the glass uncovers it.
+        var settled = MorphRect(1);
+        var moved = new Size((int)settled.X - _pill.X, (int)settled.Y - _pill.Y);
+        _pill.Location += moved;
+        if (!_close.IsEmpty) {
+            _close.Location += moved;
+        }
+        SetMorphShape(0);
     }
 
-    private void SetMorphPill(float t) {
+    private RectangleF MorphRect(float t) {
         int shadow = Dip(ShadowDip);
-        int w = HudTheme.Lerp(_morphFrom.Width, _morphTo.Width, t);
-        int h = HudTheme.Lerp(_morphFrom.Height, _morphTo.Height, t);
-        int y = _anchorTop ? shadow : _targetHeight - shadow - h;
-        _pill = new Rectangle((_targetWidth - w) / 2, y, w, h);
+        float w = Math.Min(HudTheme.Lerp((float)_morphFrom.Width, _morphTo.Width, t), _targetWidth - shadow);
+        float h = Math.Clamp(HudTheme.Lerp((float)_morphFrom.Height, _morphTo.Height, t), Dip(20), _targetHeight - shadow);
+        float y = _anchorTop ? shadow : _targetHeight - shadow - h;
+        return new RectangleF((_targetWidth - w) / 2f, y, w, h);
     }
+
+    private void SetMorphShape(float t) => _shape = MorphRect(t);
 
     private void EndMorph() {
         _morphing = false;
@@ -810,7 +854,7 @@ internal sealed class StatusOverlay : Form {
         return candidate;
     }
 
-    private void StepWave() {
+    private void StepWave(float dt) {
         float incoming;
         try {
             incoming = _level?.Invoke() ?? 0;
@@ -824,9 +868,9 @@ internal sealed class StatusOverlay : Form {
             haveSpectrum = false;
         }
         if (haveSpectrum) {
-            HudTheme.StepSpectrum(_bars, ref _smoothed, _spectrumFrame, incoming);
+            HudTheme.StepSpectrum(_bars, ref _smoothed, _spectrumFrame, incoming, dt);
         } else {
-            HudTheme.StepWave(_bars, ref _smoothed, incoming, _time);
+            HudTheme.StepWave(_bars, ref _smoothed, incoming, _time, dt);
         }
     }
 
@@ -843,11 +887,24 @@ internal sealed class StatusOverlay : Form {
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Color.Transparent);
-            HudShape shape = HudLooks.Shape(_style);
-            float radius = HudLooks.Radius(shape, _pill, PxPerDip);
-            HudLooks.DrawSurface(g, _pill, radius, _style, _pal, _mode == Mode.Listening ? _smoothed : 0, PxPerDip);
-            if (_morphing) {
-                // Content appears once the pill has settled into its new shape.
+            bool settled = !_morphing && _motion == Motion.Idle;
+            RectangleF glass = settled ? _pill : _shape;
+            float radius = HudLooks.Radius(HudLooks.Shape(_style), glass, PxPerDip);
+            if (_mode == Mode.Notice) {
+                // Rounder corners would cut into the accent stripe and the text.
+                radius = Math.Min(radius, DipF(20));
+            }
+            if (_lens != null) {
+                _lens.WindowOrigin = Location;
+            }
+            HudLooks.DrawSurface(g, glass, radius, _style, _pal, _mode == Mode.Listening ? _smoothed : 0, PxPerDip, _lens);
+            if (!settled) {
+                // The content waits in place and is uncovered as the glass spreads over it.
+                using var edge = HudTheme.Rounded(glass, radius);
+                g.SetClip(edge);
+            }
+            if (_morphing && _morph.Value < 0.45f) {
+                // The old shape is still letting go; nothing to read yet.
             } else if (_mode == Mode.Listening) {
                 DrawListening(g, _pill);
                 DrawCloseButton(g);
@@ -879,7 +936,7 @@ internal sealed class StatusOverlay : Form {
                 header.Bottom + Dip(2),
                 pill.Width - Dip(44),
                 pill.Bottom - header.Bottom - Dip(10));
-            TextRenderer.DrawText(g, _liveShown, _liveFont, textRect, _pal.Text, LiveFlags());
+            HudLooks.DrawText(g, _liveShown, _liveFont, textRect, _pal.Text, LiveFlags());
             return;
         }
         DrawListeningHeader(g, pill);
@@ -897,10 +954,10 @@ internal sealed class StatusOverlay : Form {
         int contentW = pill.Width - pad - Dip(12) - Dip(CloseSizeDip) - Dip(12);
         var textRow = MirrorInPill(new Rectangle(pill.Left + pad, pill.Top + Dip(8), contentW, Dip(22)));
         if (_body.Length > 0) {
-            TextRenderer.DrawText(g, _body, _detailFont, textRow, _pal.Muted,
+            HudLooks.DrawText(g, _body, _detailFont, textRow, _pal.Muted,
                 Loc.Flags(TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding));
         }
-        TextRenderer.DrawText(g, WorkLabel(), _titleFont, textRow,
+        HudLooks.DrawText(g, WorkLabel(), _titleFont, textRow,
             _workFinishing ? _pal.Done : _pal.Text,
             Loc.Flags(TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding));
 
@@ -944,7 +1001,7 @@ internal sealed class StatusOverlay : Form {
     }
 
     private void DrawNotice(Graphics g, Rectangle pill) {
-        Color accent = HudTheme.Accent(_kind);
+        Color accent = HudTheme.NoticeAccent(_kind);
         if (Loc.Rtl) {
             // Accent stripe on the leading (right) edge for right-to-left reading.
             var saved = g.Transform;
@@ -960,12 +1017,12 @@ internal sealed class StatusOverlay : Form {
         int top = pill.Top + Dip(13);
         int textW = pill.Width - Dip(36);
         var titleRect = MirrorInPill(new Rectangle(pill.Left + Dip(22), top, textW - Dip(6), Dip(20)));
-        var bodyRect = MirrorInPill(new Rectangle(pill.Left + Dip(22), top + Dip(20), textW - Dip(6), pill.Height - Dip(36)));
+        var bodyRect = MirrorInPill(new Rectangle(pill.Left + Dip(22), top + Dip(20), textW + Dip(4), pill.Height - Dip(36)));
         bool bodyRtl = Loc.Rtl || ArabicFont.StartsRightToLeft(_body);
-        TextRenderer.DrawText(g, _title, _titleFont, titleRect,
+        HudLooks.DrawText(g, _title, _titleFont, titleRect,
             _pal.Text,
             Loc.Flags(TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding));
-        TextRenderer.DrawText(g, _body, _bodyFont, bodyRect,
+        HudLooks.DrawText(g, _body, _bodyFont, bodyRect,
             _pal.Text,
             TextFormatFlags.WordBreak | TextFormatFlags.NoPadding
             | (bodyRtl ? TextFormatFlags.RightToLeft | TextFormatFlags.Right : TextFormatFlags.Left));

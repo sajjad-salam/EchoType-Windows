@@ -208,7 +208,7 @@ internal sealed class AppProfilesForm : Form {
         string prompt = e.Value as string ?? "";
         if (prompt.Length == 0) {
             e.Value = Loc.T("(global prompt)");
-            e.CellStyle!.ForeColor = SystemColors.GrayText;
+            e.CellStyle!.ForeColor = HudTheme.InkSoft;
         } else {
             e.Value = prompt.Replace("\r", " ").Replace("\n", " ");
         }
