@@ -1305,6 +1305,9 @@ internal sealed class DictationDriver {
         }
     }
 
+    /// <summary>Runs a script in the page without re-injecting the driver (<see cref="VoiceNote"/>'s audio player).</summary>
+    public Task<string> RunAsync(string js) => EvalLiteAsync(js);
+
     public async Task<PageState> StateAsync() {
         string json = await EvalAsync("__echotype.state()");
         if (json is "undefined" or "null") {

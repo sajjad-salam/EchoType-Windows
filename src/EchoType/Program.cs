@@ -20,6 +20,12 @@ internal static class Program {
         Application.ThreadException += (_, e) => Log.Write("unhandled: " + e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("fatal: " + e.ExceptionObject);
 
+        if (args.Contains(VoiceNote.Arg)) {
+            // One file for another program; runs beside the tray app, so before the single-instance check.
+            Application.Run(new VoiceNote(args));
+            return;
+        }
+
         using var mutex = new Mutex(initiallyOwned: true, @"Local\EchoType.SingleInstance", out bool createdNew);
         if (!createdNew && args.Contains(RestartArg)) {
             // Language switch: the previous instance is shutting down; take over once it has.

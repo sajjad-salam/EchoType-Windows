@@ -229,6 +229,12 @@ Release build (single-file exe, framework-dependent):
 dotnet publish src/EchoType -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
 ```
 
+### Voice notes from another program
+
+`EchoType.exe --voice-note note.wav --out result.json [--prompt prompt.txt]` transcribes one recorded file and exits. It uses the same Gemini login, selectors and word replacements as the tray app, has no tray icon or hotkeys, and can run beside it. With `--prompt`, the transcript replaces `{{text}}` in that file and Gemini's answer is returned as `Reply`. The result holds `Ok`, `Transcript`, `Reply`, `Model`, `Error` and `Detail`. The file plays in real time, so a one-minute note takes a little over a minute.
+
+content-machine keeps its own copy in its `echotype` folder. After changing `VoiceNote.cs` or the Gemini selectors, publish there too (`-o ../content-machine/echotype`).
+
 In DEBUG builds the tray menu has a "Start dictation (debug)" item that simulates a 5 s hold, so you can test the pipeline without the hotkey.
 
 ## How it works

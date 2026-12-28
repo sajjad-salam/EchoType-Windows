@@ -1084,8 +1084,15 @@ internal sealed class ChatGPTWebController : IDisposable {
 
     private void PlaceOnPrimaryMonitor() => PlaceOnPrimaryMonitor(_form);
 
+    /// <summary>Set by <see cref="VoiceNote"/>: the window starts with one pixel on screen instead of flashing in the middle.</summary>
+    public static bool StayOutOfTheWay { get; set; }
+
     private static void PlaceOnPrimaryMonitor(Form form) {
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1200, 800);
+        if (StayOutOfTheWay) {
+            form.Location = new Point(area.Right - 1, area.Bottom - 1);
+            return;
+        }
         form.Location = new Point(
             area.Left + Math.Max(0, (area.Width - form.Width) / 2),
             area.Top + Math.Max(0, (area.Height - form.Height) / 2));
