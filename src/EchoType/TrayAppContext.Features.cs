@@ -117,6 +117,56 @@ internal sealed partial class TrayAppContext {
     private bool IsPasteLastChord(HotkeyChord chord) =>
         !_settings.PasteLastChord.IsEmpty && chord.Equals(_settings.PasteLastChord);
 
+    private bool IsCancelProcessingChord(HotkeyChord chord) =>
+        !_settings.CancelProcessingChord.IsEmpty && chord.Equals(_settings.CancelProcessingChord);
+
+    /// <summary>Thread-pool side of the double right-click; the mouse hook must not wait for the UI.</summary>
+    private void OnRightDoubleClicked() {
+        if (!_settings.CancelOnDoubleRightClick) {
+            return;
+        }
+        try {
+            _marshal.BeginInvoke(() => {
+                // While you are speaking a double right-click may just be work in another app.
+                if (_settings.CancelOnDoubleRightClick && _phase != AppPhase.Listening) {
+                    CancelProcessing("cancelled with a double right-click");
+                }
+            });
+        } catch (InvalidOperationException) {
+            // shutting down
+        }
+    }
+
+    /// <summary>
+    /// Cancels everything in progress: the recording, every job still transcribing or waiting for
+    /// a reply, and a selection translation. Nothing is pasted. Does nothing when idle.
+    /// </summary>
+    private void CancelProcessing(string reason) {
+        bool jobs = _jobs.Any(j => !j.Cancelled);
+        if (!RecorderCapturing && !jobs && _selectionTranslateCts is not { IsCancellationRequested: false }) {
+            return;
+        }
+        _pendingChord = default;
+        if (RecorderCapturing) {
+            _ = CancelAndResetAsync(reason);
+        }
+        CancelAllJobs(reason);
+        if (_selectionTranslateCts != null) {
+            Log.Write("translate-selection: " + reason);
+            _selectionTranslateCts.Cancel();
+        }
+        StatusOverlay.HideWorking();
+        ShowBalloon(Loc.T("Processing cancelled."), OverlayKind.Info);
+    }
+
+    private void SetCancelOnDoubleRightClick(bool value) {
+        if (_settings.CancelOnDoubleRightClick == value) return;
+        _settings.CancelOnDoubleRightClick = value;
+        _settings.Save();
+        Log.Write("settings: cancelOnDoubleRightClick=" + value);
+        NotifyUi();
+    }
+
     /// <summary>"Paste last result": the newest History entry, into the focused field.</summary>
     private async Task PasteLastAsync() {
         if (RecorderCapturing) {
@@ -807,6 +857,7 @@ internal sealed partial class TrayAppContext {
         _settings.TextShortcutsEnabled = s.TextShortcutsEnabled;
         _settings.VoicePrefixes = s.VoicePrefixes;
         _settings.AutoFailover = s.AutoFailover;
+        _settings.CancelOnDoubleRightClick = s.CancelOnDoubleRightClick;
         _settings.HistoryEnabled = s.HistoryEnabled;
         TranscriptHistory.Enabled = s.HistoryEnabled;
         _autoCleanItem.Checked = _settings.AutoClean;
@@ -847,6 +898,22 @@ internal sealed partial class TrayAppContext {
     void IAppWindowHost.OpenSoundsFolder() => OpenFolder(Path.Combine(Settings.Dir, "Sounds"));
     void IAppWindowHost.ExportSettings() => ExportSettings();
     void IAppWindowHost.ImportSettings() => ImportSettings();
+
+    void IAppWindowHost.SetCancelOnDoubleRightClick(bool value) => SetCancelOnDoubleRightClick(value);
+
+    bool IAppWindowHost.TrySetCancelProcessingChord(HotkeyChord chord) {
+        string? conflict = HotkeyConflicts.Message(chord, _settings, _settings.CancelProcessingChord);
+        if (conflict != null) {
+            ShowBalloon(conflict, OverlayKind.Warning);
+            return false;
+        }
+        _settings.SetCancelProcessingChord(chord);
+        _settings.Save();
+        _hotkey.UpdateHotkeys(CollectHotkeys(), CollectTapHotkeys());
+        Log.Write("settings: cancel-processing=" + (chord.IsEmpty ? "(none)" : HotkeyNames.For(chord)));
+        NotifyUi();
+        return true;
+    }
 
     bool IAppWindowHost.TrySetPasteLastChord(HotkeyChord chord) {
         string? conflict = HotkeyConflicts.Message(chord, _settings, _settings.PasteLastChord);

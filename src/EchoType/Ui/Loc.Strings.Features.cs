@@ -37,6 +37,12 @@ internal static partial class Loc {
         ["App names, comma separated. If two profiles list the same app, the first one wins."] = "أسماء التطبيقات تفصل بينها فواصل. إذا تكرر التطبيق في ملفين، يُستخدم الأول.",
         ["Add at least one app."] = "أضف تطبيقًا واحدًا على الأقل.",
 
+        // Cancel processing
+        ["Cancel processing"] = "إلغاء المعالجة",
+        ["Double right-click to cancel"] = "نقرتان بالزر الأيمن للإلغاء",
+        ["Stops a transcription that is stuck. Works anywhere, only while EchoType is processing."] = "يوقف التفريغ العالق. يعمل في أي مكان، وفقط أثناء معالجة EchoType.",
+        ["Processing cancelled."] = "أُلغيت المعالجة.",
+
         // Tray
         ["Paste last result"] = "لصق آخر نتيجة",
         ["More"] = "المزيد",

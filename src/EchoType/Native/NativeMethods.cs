@@ -168,6 +168,21 @@ internal static partial class NativeMethods {
     /// <summary>ToUnicodeEx flag (Windows 10 1607+): translate without touching dead-key state.</summary>
     public const uint TOUNICODE_NO_STATE_CHANGE = 0x0004;
 
+    public const int SM_CXDOUBLECLK = 36;
+    public const int SM_CYDOUBLECLK = 37;
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int nIndex);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
     public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true, EntryPoint = "SetWindowsHookExW")]

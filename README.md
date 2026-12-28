@@ -49,6 +49,8 @@ Pick **ChatGPT**, **Gemini** or **Claude** from the window or the tray menu, or 
 
 **Tray menu.** The everyday items are on top — Open EchoType, History, Paste last result, Add word replacement, transcription model, recording mode, Auto Clean and Auto Enter. Everything else is under **More** (and in the window).
 
+**Cancel a stuck transcription.** If the model stops answering and the tray icon stays blue, **double right-click** anywhere, or press your own **Cancel processing** shortcut (**Keys → Cancel**). Everything still being processed is dropped, nothing is pasted, and the model's page is reloaded for the next recording. The double right-click is ignored while you are speaking; the shortcut also cancels the recording itself. The clicks still reach the app under the cursor, so its context menu may open.
+
 **Record again while it processes.** You don't have to wait for a recording to finish processing: press the shortcut again and the next recording starts straight away on EchoType's second, preloaded page of the transcription model while the first one is transcribed on the page that recorded it. Results paste in the order you recorded them, and never while you are speaking (a result that is ready waits until you stop). If the second page isn't ready yet (two recordings within a few seconds), the press is remembered and the recording starts as soon as the previous transcript is in. Replies from the cleaning, Ask and translation windows are answered one after another. A double-tap of Right Ctrl, or the ✕ on the progress pill, cancels everything that is still processing.
 
 **No live transcript.** Every model, Claude included, works the same way: the Listening HUD shows only the wave while you speak, and the text appears once, when the finished transcript is pasted.
@@ -207,6 +209,7 @@ The command’s key is reserved (swallowed) while EchoType is running, same as t
 - `longDictation` — `false` (default). When `true`, a recording the site cuts off while you're still holding the key (or haven't pressed it again) is restarted, and all the pieces are pasted as one text. Also toggled from the window or tray menu.
 - `historyEnabled` / `historyLimit` — keep History (default `true`, last `200` entries).
 - `pasteLastVks` / `actionPaletteVks` — one to three keys for **Paste last result** and the **Action palette**; empty (default) = off.
+- `cancelProcessingVks` — one to three keys for **Cancel processing**; empty (default) = off. `cancelOnDoubleRightClick` — `true` (default): a double right-click also cancels while EchoType is processing. Both are under **Keys → Cancel**.
 - `voicePrefixes` — `false` (default). `true` routes dictations starting with "ask …"/"اسأل …" to the Ask model and "translate …"/"ترجم …" to Translate.
 - `autoFailover` — `true` (default): switch to another ready model when the transcription page is signed out or changed.
 - `checkForUpdates` / `remoteSelectors` — `true` (default): daily GitHub release check / download the community selector fixes. `skippedUpdateVersion` remembers **Skip this version**.

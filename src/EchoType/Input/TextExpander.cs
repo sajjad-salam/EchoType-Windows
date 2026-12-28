@@ -31,6 +31,12 @@ internal sealed class TextExpander : IDisposable {
     /// <summary>Enables Space-triggered shortcuts independently of the calculator.</summary>
     public volatile bool Enabled;
 
+    /// <summary>
+    /// Raised on a thread-pool thread for a double right-click anywhere. It lives here because this
+    /// class already owns the app's one mouse hook. The clicks still reach the app under the cursor.
+    /// </summary>
+    public event Action? RightDoubleClicked;
+
     private NativeMethods.LowLevelKeyboardProc? _keyProc;
     private NativeMethods.LowLevelMouseProc? _mouseProc;
     private IntPtr _keyHook;
@@ -52,6 +58,9 @@ internal sealed class TextExpander : IDisposable {
     private IntPtr _lastForeground;
     private bool _swallowSpaceUp;
     private uint? _calculatorEqualsKey;
+    private bool _rightClickPending;
+    private uint _rightClickTime;
+    private NativeMethods.POINT _rightClickAt;
 
     public bool Start(IEnumerable<TextShortcut> shortcuts, bool enabled) {
         Stop();
@@ -146,9 +155,26 @@ internal sealed class TextExpander : IDisposable {
             if (msg is NativeMethods.WM_LBUTTONDOWN or NativeMethods.WM_RBUTTONDOWN or NativeMethods.WM_MBUTTONDOWN) {
                 _length = 0;
                 ResetCalculator(); // the caret may have moved
+                if (msg != NativeMethods.WM_RBUTTONDOWN) {
+                    _rightClickPending = false;
+                } else if (IsRightDoubleClick(Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam))) {
+                    ThreadPool.QueueUserWorkItem(static state => ((TextExpander)state!).RightDoubleClicked?.Invoke(), this);
+                }
             }
         }
         return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    }
+
+    /// <summary>Two right presses within Windows' double-click time and distance.</summary>
+    private bool IsRightDoubleClick(NativeMethods.MSLLHOOKSTRUCT click) {
+        bool isDouble = _rightClickPending
+            && unchecked(click.time - _rightClickTime) <= NativeMethods.GetDoubleClickTime()
+            && Math.Abs(click.pt.x - _rightClickAt.x) <= NativeMethods.GetSystemMetrics(NativeMethods.SM_CXDOUBLECLK)
+            && Math.Abs(click.pt.y - _rightClickAt.y) <= NativeMethods.GetSystemMetrics(NativeMethods.SM_CYDOUBLECLK);
+        _rightClickPending = !isDouble; // a third press starts over
+        _rightClickTime = click.time;
+        _rightClickAt = click.pt;
+        return isDouble;
     }
 
     /// <summary>Returns true when the key event should be swallowed.</summary>

@@ -88,6 +88,7 @@ internal static class HotkeyConflicts {
         }
         foreach (var (other, name) in new[] {
                      (settings.PasteLastChord, "Paste last result"),
+                     (settings.CancelProcessingChord, "Cancel processing"),
                      (settings.ActionPaletteChord, "Action palette"),
                  }) {
             bool ignore = (!ignoreChord.IsEmpty && other.Equals(ignoreChord))

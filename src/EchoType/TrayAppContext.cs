@@ -380,6 +380,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         _hotkey.HoldEnd += OnHoldEnd;
         _hotkey.TapPressed += OnTapPressed;
         _hotkey.CancelRequested += OnCancelRequested;
+        _textExpander.RightDoubleClicked += OnRightDoubleClicked;
         _textExpander.Start(_settings.TextShortcuts, _settings.TextShortcutsEnabled);
         StatusOverlay.CancelClicked += OnHudCancelClicked;
         StatusOverlay.ParkAfterMs = _settings.ProgressPillHideMs;
@@ -912,6 +913,10 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             _ = AddWordReplacementAsync(fromSelection: true);
             return;
         }
+        if (IsCancelProcessingChord(chord)) {
+            CancelProcessing("cancelled with the shortcut");
+            return;
+        }
         if (IsPasteLastChord(chord)) {
             _ = PasteLastAsync();
             return;
@@ -1026,7 +1031,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
 
     private void OnHoldEnd(HotkeyChord chord) {
         if (IsTranslateSelectionChord(chord) || IsAddWordReplacementChord(chord)
-            || IsPasteLastChord(chord) || IsActionPaletteChord(chord)) {
+            || IsPasteLastChord(chord) || IsActionPaletteChord(chord) || IsCancelProcessingChord(chord)) {
             return;
         }
         if (SessionToggle) {
@@ -1328,7 +1333,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
 
     private async Task RunJobAsync(DictationJob job) {
         try {
-            await ProcessJobAsync(job);
+            await CancelGrace.WaitAsync(ProcessJobAsync(job), job.Kind + " #" + job.Id, job.Cancel.Token);
         } catch (OperationCanceledException) when (job.Cancelled) {
             // Cancelled: nothing is pasted.
         } catch (Exception ex) {
@@ -2088,7 +2093,10 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
             job.Waiting = web;
         }
         try {
-            return await RequestCommandReplyCoreAsync(job, web, message);
+            // Without the grace a hung page would keep the turn and block every later reply.
+            var reply = RequestCommandReplyCoreAsync(job, web, message);
+            await CancelGrace.WaitAsync(reply, job.Kind + " #" + job.Id + " reply", job.Cancel.Token);
+            return await reply;
         } finally {
             if (side) {
                 job.Waiting = null;
@@ -2202,11 +2210,15 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         } else {
             await driver.StopGenerationAsync();
         }
+        // An abandoned job must not type into a page the next job may be using.
+        job.Cancel.Token.ThrowIfCancellationRequested();
         CommandTurnSnapshot previous = await driver.SnapshotCommandTurnAsync();
+        job.Cancel.Token.ThrowIfCancellationRequested();
         await driver.SetComposerAsync(message);
         if (job.AskModel && job.AskImages.Count > 0 && !await driver.AttachFilesAsync(job.AskImages)) {
             JobNotice(Loc.T("Couldn't confirm the image was attached — sending the question anyway."), OverlayKind.Warning);
         }
+        job.Cancel.Token.ThrowIfCancellationRequested();
         await driver.SendPromptAsync();
         ModelReply reply;
         try {
@@ -2392,6 +2404,7 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         if (ReferenceEquals(_pillJob, job)) {
             StatusOverlay.HideWorking();
         }
+        UpdateStatusIcon(); // no longer blue, even while the job winds down
     }
 
     // ------------------------------------------------------------------
@@ -2593,7 +2606,13 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     private bool IsBusy => _phase != AppPhase.Idle || _jobs.Count > 0;
 
     /// <summary>What the tray icon and window show: still working while background jobs run.</summary>
-    private AppPhase DisplayPhase => _phase == AppPhase.Idle && _jobs.Count > 0 ? AppPhase.Transcribing : _phase;
+    private AppPhase DisplayPhase {
+        get {
+            // A cancelled job may take a moment to wind down; it no longer counts as work.
+            var phase = _recorderJob is { Cancelled: true } ? AppPhase.Idle : _phase;
+            return phase == AppPhase.Idle && _jobs.Any(j => !j.Cancelled) ? AppPhase.Transcribing : phase;
+        }
+    }
 
     /// <summary>The recorder is free for the next recording; the finished one carries on as a job.</summary>
     private void FreeRecorder() {
@@ -3881,6 +3900,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
         if (!_settings.AddWordReplacementChord.IsEmpty) {
             chords.Add(_settings.AddWordReplacementChord);
         }
+        if (!_settings.CancelProcessingChord.IsEmpty) {
+            chords.Add(_settings.CancelProcessingChord);
+        }
         if (!_settings.PasteLastChord.IsEmpty) {
             chords.Add(_settings.PasteLastChord);
         }
@@ -4155,6 +4177,9 @@ internal sealed partial class TrayAppContext : ApplicationContext, IAppWindowHos
     }
 
     bool IAppWindowHost.TrySetShortcut(AppShortcut shortcut, int vk) {
+        if (shortcut == AppShortcut.CancelProcessing) {
+            return ((IAppWindowHost)this).TrySetCancelProcessingChord(vk == 0 ? default : HotkeyChord.Single(vk));
+        }
         if (shortcut == AppShortcut.PasteLast) {
             return ((IAppWindowHost)this).TrySetPasteLastChord(vk == 0 ? default : HotkeyChord.Single(vk));
         }

@@ -22,6 +22,7 @@ internal enum AppShortcut {
     Gemini,
     Claude,
     PasteLast,
+    CancelProcessing,
     ActionPalette,
 }
 
@@ -92,6 +93,9 @@ internal interface IAppWindowHost {
     void SetHistoryEnabled(bool value);
     void SetHistoryLimit(int limit);
     bool TrySetPasteLastChord(HotkeyChord chord);
+    // Cancel a stuck transcription
+    bool TrySetCancelProcessingChord(HotkeyChord chord);
+    void SetCancelOnDoubleRightClick(bool value);
     // Action palette and spoken prefixes
     bool TrySetActionPaletteChord(HotkeyChord chord);
     void SetVoicePrefixes(bool value);
@@ -229,6 +233,8 @@ internal sealed class AppWindow : Form, IGlassHost {
     private readonly HudToggleRow _historyToggle;
     private readonly GlassStepper _historyLimit;
     private readonly HudHotkeyRow _pasteLastKey;
+    private readonly HudHotkeyRow _cancelKey;
+    private readonly HudToggleRow _cancelRightClickToggle;
     private readonly HudHotkeyRow _paletteKey;
     private readonly HudToggleRow _voicePrefixToggle;
     private readonly HudSettingRow _updateRow;
@@ -451,6 +457,13 @@ internal sealed class AppWindow : Form, IGlassHost {
         _secondDictationKey = AddHotkey(dictationKeys, Loc.T("Second dictation key"), AppShortcut.SecondDictation);
         _secondDictationKey.MultiKey = true;
         _askModelKey = AddHotkey(dictationKeys, Loc.T("Ask model"), AppShortcut.AskModel);
+        AddSection(keys, Loc.T("Cancel"));
+        var cancelKeys = AddCard(keys);
+        _cancelKey = AddHotkey(cancelKeys, Loc.T("Cancel processing"), AppShortcut.CancelProcessing);
+        _cancelKey.MultiKey = true;
+        _cancelRightClickToggle = AddToggle(cancelKeys, Loc.T("Double right-click to cancel"),
+            Loc.T("Stops a transcription that is stuck. Works anywhere, only while EchoType is processing."),
+            toggle => _host.SetCancelOnDoubleRightClick(toggle.Checked));
         AddSection(keys, Loc.T("Text"));
         var textKeys = AddCard(keys);
         _translateKey = AddHotkey(textKeys, Loc.T("Translate speech"), AppShortcut.Translate);
@@ -857,6 +870,7 @@ internal sealed class AppWindow : Form, IGlassHost {
             _updatesToggle.SetSilent(s.CheckForUpdates);
             _remoteSelectorsToggle.SetSilent(s.RemoteSelectors);
             _failoverToggle.SetSilent(s.AutoFailover);
+            _cancelRightClickToggle.SetSilent(s.CancelOnDoubleRightClick);
             HudTone hudTone = HudLooks.ParseTone(s.HudToneName);
             _hudToneSeg.SetSilent(hudTone switch { HudTone.Light => 1, HudTone.System => 2, HudTone.Theme => 3, _ => 0 });
             _themeGallery.Selected = AppThemes.ParseId(s.AppThemeName);
@@ -868,6 +882,9 @@ internal sealed class AppWindow : Form, IGlassHost {
             _updateButton.Enabled = !_host.UpdateBusy;
             SetCollapsed(_skipUpdateRow, !_host.UpdateAvailable, relayout: false);
             SetNumberSilent(_pillMs, s.ProgressPillHideMs);
+            if (_capturing != _cancelKey) {
+                _cancelKey.Value = HotkeyNames.For(s.CancelProcessingChord);
+            }
             if (_capturing != _pasteLastKey) {
                 _pasteLastKey.Value = HotkeyNames.For(s.PasteLastChord);
             }
@@ -905,7 +922,7 @@ internal sealed class AppWindow : Form, IGlassHost {
             _chatgptWindowKey.Value = HotkeyLabel(s.OpenChatGptWindowVk);
             _geminiWindowKey.Value = HotkeyLabel(s.OpenGeminiWindowVk);
             _claudeWindowKey.Value = HotkeyLabel(s.OpenClaudeWindowVk);
-            foreach (var row in new[] { _dictationKey, _secondDictationKey, _askModelKey, _translateKey, _translateSelectionKey, _addWordKey, _pasteLastKey, _paletteKey, _chatgptKey, _geminiKey, _claudeKey, _enterKey, _cleanKey, _windowKey, _chatgptWindowKey, _geminiWindowKey, _claudeWindowKey }) {
+            foreach (var row in new[] { _dictationKey, _secondDictationKey, _askModelKey, _translateKey, _translateSelectionKey, _addWordKey, _pasteLastKey, _cancelKey, _paletteKey, _chatgptKey, _geminiKey, _claudeKey, _enterKey, _cleanKey, _windowKey, _chatgptWindowKey, _geminiWindowKey, _claudeWindowKey }) {
                 row.Invalidate();
             }
             _loginButton.Text = !_host.Online ? Loc.T("Retry connection")
@@ -1453,7 +1470,7 @@ internal sealed class AppWindow : Form, IGlassHost {
         _host.Hotkey.ResetCapture();
         if (shortcut is AppShortcut.Translate or AppShortcut.TranslateSelection or AppShortcut.Dictation
             or AppShortcut.SecondDictation or AppShortcut.AddWordReplacement
-            or AppShortcut.PasteLast or AppShortcut.ActionPalette) {
+            or AppShortcut.PasteLast or AppShortcut.ActionPalette or AppShortcut.CancelProcessing) {
             // Dictation and the Translate shortcuts take one to three keys (e.g. Ctrl+Space);
             // they are saved once every key of the combination has been released.
             _host.Hotkey.CaptureMaxKeys = HotkeyChord.MaxKeys;
@@ -1491,6 +1508,9 @@ internal sealed class AppWindow : Form, IGlassHost {
         _secondDictationKey.CapturePreview = null;
         _secondDictationKey.Value = HotkeyNames.For(_host.Settings.SecondDictationChord);
         _secondDictationKey.Invalidate();
+        _cancelKey.CapturePreview = null;
+        _cancelKey.Value = HotkeyNames.For(_host.Settings.CancelProcessingChord);
+        _cancelKey.Invalidate();
         _pasteLastKey.CapturePreview = null;
         _pasteLastKey.Value = HotkeyNames.For(_host.Settings.PasteLastChord);
         _pasteLastKey.Invalidate();
@@ -1523,6 +1543,8 @@ internal sealed class AppWindow : Form, IGlassHost {
             _host.TrySetTranslateSelectionChord(chord);
         } else if (shortcut == AppShortcut.AddWordReplacement) {
             _host.TrySetAddWordReplacementChord(chord);
+        } else if (shortcut == AppShortcut.CancelProcessing) {
+            _host.TrySetCancelProcessingChord(chord);
         } else if (shortcut == AppShortcut.PasteLast) {
             _host.TrySetPasteLastChord(chord);
         } else if (shortcut == AppShortcut.ActionPalette) {

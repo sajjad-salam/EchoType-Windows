@@ -223,6 +223,22 @@ internal sealed class Settings {
     public void SetPasteLastChord(HotkeyChord chord) => PasteLastVks = chord.ToIntArray().ToList();
 
     /// <summary>
+    /// One to three keys that cancel everything in progress (recording, transcribing, waiting for
+    /// a reply), for when a model hangs. Empty (default) = off.
+    /// </summary>
+    [JsonPropertyName("cancelProcessingVks")]
+    public List<int> CancelProcessingVks { get; set; } = [];
+
+    [JsonIgnore]
+    public HotkeyChord CancelProcessingChord => HotkeyChord.FromVks(CancelProcessingVks);
+
+    public void SetCancelProcessingChord(HotkeyChord chord) => CancelProcessingVks = chord.ToIntArray().ToList();
+
+    /// <summary>A double right-click anywhere cancels a recording that is being processed.</summary>
+    [JsonPropertyName("cancelOnDoubleRightClick")]
+    public bool CancelOnDoubleRightClick { get; set; } = true;
+
+    /// <summary>
     /// One to three keys that open the action palette (dictate, ask, translate, commands,
     /// switch model…) next to the cursor. Empty (default) = off.
     /// </summary>
@@ -539,6 +555,7 @@ internal sealed class Settings {
             loaded.TranslateSelectionVks ??= [];
             loaded.AddWordReplacementVks ??= [];
             loaded.PasteLastVks ??= [];
+            loaded.CancelProcessingVks ??= [];
             loaded.ActionPaletteVks ??= [];
             loaded.SkippedUpdateVersion ??= "";
             loaded.HistoryLimit = Math.Clamp(loaded.HistoryLimit, 10, 5000);
